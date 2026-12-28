@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111315">
+<meta name="robots" content="noindex">
+<title>Krudt-planlægger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#111315; --surf:#1A1D21; --line:#2A2F36; --fg:#F3F4F6; --mut:#9CA3AF;
+  --amb:#E89B2D; --grn:#34A853; --red:#EF4444;
+  --sans:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.4}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+input,select,textarea{background:var(--surf);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-height:44px}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--amb);outline-offset:1px}
+a{color:var(--fg)}
+.num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+.wrap{max-width:980px;margin:0 auto;padding:0 16px}
+.mut{color:var(--mut)}
+.small{font-size:13px}
+
+/* top */
+.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+.top .wrap{padding-top:10px;padding-bottom:10px}
+.brand{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+h1{font-size:17px;margin:0;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.toprow{display:flex;gap:8px;align-items:center;margin-top:8px}
+.toprow select{flex:1;min-width:0;font-weight:600}
+.budget{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:13px}
+.budget input{width:104px;text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.stats div{display:flex;flex-direction:column}
+.stats .k{font-size:12px;color:var(--mut)}
+.stats .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:16px;font-weight:600}
+.stats .v.over{color:var(--red)}
+.stats .v.grn{color:var(--grn)}
+.bar{position:relative;height:4px;background:var(--surf);margin-top:8px;border-radius:2px;overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .b{background:var(--grn)}
+.bar .p{background:var(--amb)}
+.bar.over .p,.bar.over .b{background:var(--red)}
+.sub{margin-top:6px;font-size:12px;color:var(--mut);font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* nav */
+.tabs{display:flex;gap:4px}
+.tabs button{min-height:44px;padding:0 14px;color:var(--mut);font-weight:600;border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--amb)}
+nav.topnav{display:none}
+.botnav{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.botnav .tabs{justify-content:space-around}
+.botnav button{flex:1}
+main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+@media (min-width:760px){
+  nav.topnav{display:flex;margin-left:auto}
+  .brand{align-items:center}
+  .botnav{display:none}
+  main{padding-bottom:48px}
+  .stats{grid-template-columns:repeat(5,1fr)}
+  .stats .desk{display:flex!important}
+}
+.stats .desk{display:none}
+
+section.view{padding-top:14px}
+h2{font-size:18px;margin:18px 0 8px;font-weight:700}
+h3{font-size:15px;margin:18px 0 4px;font-weight:700}
+
+/* filters */
+.search{width:100%}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:6px;color:var(--mut);font-size:14px;white-space:nowrap}
+.chip[aria-pressed=true]{border-color:var(--amb);color:var(--fg);background:#221d14}
+.chip .c{font-family:var(--mono);font-size:12px;margin-left:6px;color:var(--mut)}
+.fbar{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.fbar label{font-size:13px;color:var(--mut)}
+.fbar select{flex:1;min-width:200px}
+.linkbtn{min-height:44px;color:var(--amb);font-weight:600;padding:0 4px}
+.more{border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-top:6px;padding:10px 0 12px;display:grid;gap:12px}
+.more .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.more .row>span{font-size:13px;color:var(--mut);min-width:92px}
+.more input[type=number]{width:120px;font-family:var(--mono)}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.check input{width:22px;height:22px;min-height:0;accent-color:var(--amb);margin:0}
+.countline{margin:10px 0 0;font-size:13px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+
+/* product rows */
+.list{list-style:none;margin:6px 0 0;padding:0}
+.prow{border-top:1px solid var(--line);padding:12px 0}
+.prow:last-child{border-bottom:1px solid var(--line)}
+.phead{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.pname{font-weight:600;text-decoration:none;line-height:1.3}
+.pname:hover{text-decoration:underline}
+.ext{color:var(--mut);font-size:13px;text-decoration:none;white-space:nowrap;min-height:24px;padding:2px 0 2px 6px}
+.meta{font-size:13px;color:var(--mut);margin-top:3px;display:flex;flex-wrap:wrap;gap:4px 12px}
+.meta .rank{color:var(--amb);font-weight:600}
+.meta .deal{color:var(--fg);font-size:12px;font-weight:600}
+.specs{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:6px;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13px}
+.specs span{color:var(--mut)}
+.specs span b{color:var(--fg);font-weight:600}
+.specs .gpk b{color:var(--amb)}
+.acts{display:flex;gap:8px;margin-top:10px}
+.btn{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:6px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--surf)}
+.btn.primary{background:var(--amb);border-color:var(--amb);color:#16120a}
+.btn.want{border-color:#5a4520;color:var(--amb)}
+.btn.bought{color:var(--mut)}
+.btn.bought[aria-pressed=true]{border-color:var(--grn);color:var(--grn);background:#14211a}
+.btn.danger{color:var(--red)}
+.btn:disabled{opacity:.45;cursor:default}
+.step{display:inline-flex;align-items:stretch;border:1px solid var(--amb);border-radius:6px;overflow:hidden;min-height:44px}
+.step button{width:46px;min-height:44px;font-size:20px;color:var(--amb);background:#221d14}
+.step output{min-width:40px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:600}
+.grouphead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:20px 0 0;padding-bottom:6px;border-bottom:2px solid var(--line)}
+.grouphead .t{font-weight:700}
+.grouphead .s{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:13px;color:var(--mut)}
+.empty{padding:28px 0;color:var(--mut);border-top:1px solid var(--line)}
+
+/* budget helper */
+.form{display:grid;gap:14px;margin-top:8px}
+.field>label,.field>.lbl{display:block;font-size:13px;color:var(--mut);margin-bottom:6px}
+.field input[type=number]{width:160px;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.opts{display:grid;gap:0;border-top:1px solid var(--line)}
+.opt{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer;min-height:44px}
+.opt input{width:20px;height:20px;min-height:0;margin:2px 0 0;accent-color:var(--amb)}
+.opt small{display:block;color:var(--mut);font-size:13px}
+.result{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px 12px;margin:8px 0}
+@media (min-width:600px){.kpis{grid-template-columns:repeat(4,1fr)}}
+.kpis .k{font-size:12px;color:var(--mut)}
+.kpis .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:17px;font-weight:600}
+.rline{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:9px 0;border-top:1px solid var(--line);align-items:baseline}
+.rline .d{grid-column:1/-1;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px;color:var(--mut)}
+.rline .q{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* lists */
+.lrow{display:grid;grid-template-columns:32px 1fr;gap:8px;padding:10px 0;border-top:1px solid var(--line);align-items:start}
+.lrow input[type=checkbox]{width:24px;height:24px;min-height:0;margin:10px 0 0 2px;accent-color:var(--grn)}
+.lrow.done .lname{color:var(--mut);text-decoration:line-through}
+.lname{font-weight:600;text-decoration:none}
+.lbot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px}
+.lbot .step{min-height:40px}
+.lbot .step button{min-height:40px;width:42px}
+.lprice{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:14px}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.saved{list-style:none;margin:6px 0 0;padding:0}
+.saved li{display:flex;justify-content:space-between;gap:10px;align-items:center;border-top:1px solid var(--line);padding:10px 0;flex-wrap:wrap}
+.saved li.active .sn{color:var(--amb)}
+.sn{font-weight:600}
+.saved .sa{display:flex;gap:4px;flex-wrap:wrap}
+.saved .sa button{min-height:40px;padding:0 10px;color:var(--mut);font-size:14px}
+.saved .sa button:hover{color:var(--fg)}
+dialog{background:var(--surf);color:var(--fg);border:1px solid var(--line);border-radius:8px;max-width:520px;width:calc(100% - 32px);padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog textarea{width:100%;min-height:220px;font-family:var(--mono);font-size:13px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));background:var(--fg);color:#111315;padding:10px 14px;border-radius:6px;font-weight:600;font-size:14px;z-index:50;display:none}
+@media (min-width:760px){.toast{bottom:24px}}
+.note{font-size:13px;color:var(--mut);margin-top:6px}
+footer{margin-top:32px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">
+      <h1>Krudt-planlægger</h1>
+      <nav class="tabs topnav" aria-label="Faner">
+        <button data-tab="katalog">Katalog</button>
+        <button data-tab="budget">Budget-hjælper</button>
+        <button data-tab="liste">Min liste</button>
+      </nav>
+    </div>
+    <div class="toprow">
+      <select id="listSel" aria-label="Aktiv liste"></select>
+      <label class="budget">Budget <input id="budgetTop" type="number" inputmode="decimal" min="0" step="50" placeholder="kr" aria-label="Budget i kr"> kr</label>
+    </div>
+    <div class="stats">
+      <div><span class="k">Planlagt</span><span class="v" id="sPlan">0 kr</span></div>
+      <div><span class="k">Købt</span><span class="v grn" id="sBought">0 kr</span></div>
+      <div><span class="k">Tilbage</span><span class="v" id="sLeft">–</span></div>
+      <div class="desk"><span class="k">g NEM i alt</span><span class="v" id="sNem">0</span></div>
+      <div class="desk"><span class="k">Skud i alt</span><span class="v" id="sSkud">0</span></div>
+    </div>
+    <div class="bar" id="bar"><i class="b" id="barB"></i><i class="p" id="barP"></i></div>
+    <div class="sub" id="subLine"></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- KATALOG -->
+  <section class="view" id="view-katalog">
+    <input class="search" id="q" type="search" placeholder="Søg på navn, butik eller type" autocomplete="off" aria-label="Søg">
+    <div class="chips" id="storeChips" aria-label="Butikker"></div>
+    <div class="chips" id="typeChips" aria-label="Typer"></div>
+    <div class="fbar">
+      <label for="sort">Sortér</label>
+      <select id="sort">
+        <option value="gpk">Bedst til prisen (g NEM / kr)</option>
+        <option value="store">Top i hver butik</option>
+        <option value="spk">Flest skud pr. kr</option>
+        <option value="plo">Pris: lav til høj</option>
+        <option value="phi">Pris: høj til lav</option>
+        <option value="nem">Flest g NEM</option>
+        <option value="kal">Størst kaliber</option>
+      </select>
+      <button class="linkbtn" id="moreBtn" aria-expanded="false" aria-controls="more">Flere filtre</button>
+    </div>
+    <div class="more" id="more" hidden>
+      <div class="row"><span>Maks. pris</span><input type="number" id="maxPrice" inputmode="decimal" min="0" placeholder="kr">
+        <input type="range" id="maxPriceR" min="0" max="4000" step="10" value="4000" aria-label="Maks. pris skyder" style="flex:1;min-width:140px;padding:0;border:0;background:none;accent-color:var(--amb)"></div>
+      <div class="row"><span>Min. kaliber</span><div class="chips" id="kalChips" style="padding:0"></div></div>
+      <label class="check"><input type="checkbox" id="fDeal"> Kun 3 for 2</label>
+      <label class="check"><input type="checkbox" id="fNem"> Kun med g NEM</label>
+      <label class="check"><input type="checkbox" id="fEff"> Medregn 3 for 2 i værdi-sortering</label>
+      <label class="check"><input type="checkbox" id="fHideOther"> Skjul tilbehør og andet uden krudt</label>
+      <div><button class="linkbtn" id="resetF">Nulstil filtre</button></div>
+    </div>
+    <div class="countline"><span id="resCount"></span><span id="effNote"></span></div>
+    <div id="catalog"></div>
+  </section>
+
+  <!-- BUDGET -->
+  <section class="view" id="view-budget" hidden>
+    <h2>Budget-hjælper</h2>
+    <p class="mut small" style="margin-top:0">Vælg budget og strategi. Forslaget holder sig inden for budgettet og bruger kun varer med oplyst g NEM (eller skud).</p>
+    <div class="form">
+      <div class="field"><label for="budgetB">Budget (kr)</label><input id="budgetB" type="number" inputmode="decimal" min="0" step="50"></div>
+      <div class="field"><span class="lbl">Butikker</span><div class="chips" id="bStores" style="padding:0"></div></div>
+      <div class="field"><span class="lbl">Strategi</span>
+        <div class="opts" id="strat">
+          <label class="opt"><input type="radio" name="strat" value="nem" checked><span>Mest krudt (maks g NEM)<small>Fylder budgettet med flest gram NEM.</small></span></label>
+          <label class="opt"><input type="radio" name="strat" value="blandet"><span>Blandet show<small>Fordeler ca. 60 % på batterier, 25 % på raketter, fontæner og rør og 15 % på småting.</small></span></label>
+          <label class="opt"><input type="radio" name="strat" value="skud"><span>Flest skud<small>Prioriterer antal skud pr. krone.</small></span></label>
+          <label class="opt"><input type="radio" name="strat" value="kaliber"><span>Store kalibre (Ø25+)<small>Kun varer med kaliber Ø25 eller mere, mest g NEM.</small></span></label>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="bUse3" checked> Udnyt 3 for 2-tilbud</label>
+      <label class="check"><input type="checkbox" id="bKeep" checked> Behold allerede valgte/købte varer</label>
+      <div><button class="btn primary" id="runOpt">Find bedste bud</button></div>
+    </div>
+    <div id="optOut"></div>
+  </section>
+
+  <!-- LISTE -->
+  <section class="view" id="view-liste" hidden>
+    <h2 id="listTitle">Min liste</h2>
+    <div id="listSummary" class="small"></div>
+    <div id="shopList"></div>
+
+    <h2>Gemte lister</h2>
+    <div class="toolbar">
+      <button class="btn" id="newList">Ny liste</button>
+      <button class="btn" id="copyList">Kopiér som tekst</button>
+      <button class="btn" id="exportAll">Eksportér backup</button>
+      <button class="btn" id="importAll">Importér backup</button>
+      <input type="file" id="importFile" accept="application/json,.json" hidden>
+    </div>
+    <ul class="saved" id="savedLists"></ul>
+    <footer id="foot"></footer>
+  </section>
+</main>
+
+<nav class="botnav" aria-label="Faner">
+  <div class="tabs">
+    <button data-tab="katalog">Katalog</button>
+    <button data-tab="budget">Budget-hjælper</button>
+    <button data-tab="liste">Min liste</button>
+  </div>
+</nav>
+
+<dialog id="textDlg">
+  <h3 style="margin-top:0">Listen som tekst</h3>
+  <textarea id="textOut" readonly></textarea>
+  <div class="toolbar"><button class="btn primary" id="copyNow">Kopiér</button><button class="btn" id="closeDlg">Luk</button></div>
+</dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+// Shared pricing + budget optimizer. Works in browser (window.KrudtLogic) and Node (module.exports).
+(function (root) {
+  const EPS = 1e-9;
+  const round2 = x => Math.round(x * 100) / 100;
+
+  // lines: [{item, qty}] -> cost breakdown.
+  // 3 for 2: mixable within the same store; for every 3 deal items the cheapest is free.
+  // Krudtborgen "2 for X kr": every 2 items of the same product cost X, if that is cheaper than 2 x price.
+  function priceLines(lines, opts) {
+    opts = opts || {};
+    const use3 = opts.use3for2 !== false, use2 = opts.use2for !== false;
+    let full = 0, pay = 0;
+    const perStore = {};
+    const groups3 = {};
+    for (const l of lines) {
+      const it = l.item, q = l.qty | 0;
+      if (q <= 0) continue;
+      full += it.price * q;
+      const ps = (perStore[it.host] ||= { full: 0, pay: 0, save: 0 });
+      ps.full += it.price * q;
+      const m = use2 && /^2 for ([\d.,]+) kr$/i.exec(it.deal || "");
+      if (m) {
+        const bundle = Number(m[1].replace(",", "."));
+        const pairs = Math.floor(q / 2);
+        const c = Math.min(2 * it.price, bundle) * pairs + it.price * (q % 2);
+        pay += c; ps.pay += c;
+      } else if (use3 && it.deal3for2) {
+        (groups3[it.host] ||= []).push({ price: it.price, qty: q });
+      } else { pay += it.price * q; ps.pay += it.price * q; }
+    }
+    for (const [h, arr] of Object.entries(groups3)) {
+      const units = [];
+      arr.forEach(a => { for (let k = 0; k < a.qty; k++) units.push(a.price); });
+      units.sort((a, b) => b - a); // dearest first; every 3rd unit is free
+      let c = 0;
+      units.forEach((p, i) => { if ((i + 1) % 3 !== 0) c += p; });
+      pay += c; perStore[h].pay += c;
+    }
+    for (const ps of Object.values(perStore)) { ps.save = round2(ps.full - ps.pay); ps.full = round2(ps.full); ps.pay = round2(ps.pay); }
+    return { full: round2(full), pay: round2(pay), save: round2(full - pay), perStore };
+  }
+
+  function totals(lines) {
+    let nem = 0, skud = 0, count = 0;
+    for (const l of lines) { nem += (l.item.nem || 0) * l.qty; skud += (l.item.skud || 0) * l.qty; count += l.qty; }
+    return { nem: round2(nem), skud, count };
+  }
+
+  function valueOfUnit(it, strategy) { return strategy === "skud" ? (it.skud || 0) : (it.nem || 0); }
+
+  // Marginal cost of the k-th unit (1-based, total quantity incl. kept) of one product.
+  function marginalSingleCost(it, k, use3) {
+    if (use3 && it.deal3for2 && k % 3 === 0) return 0;
+    return it.price;
+  }
+
+  function greedyFill(cands, budget, strategy, use3, qty, base, spent) {
+    for (let step = 0; step < 20000; step++) {
+      let best = null, bestOpt = null, bestRatio = -1, bestVal = -1;
+      for (const it of cands) {
+        const v1 = valueOfUnit(it, strategy);
+        if (v1 <= 0) continue;
+        const have = (base[it.id] || 0) + (qty[it.id] || 0);
+        const opts = [{ q: 1, c: marginalSingleCost(it, have + 1, use3) }];
+        if (use3 && it.deal3for2) {
+          let c3 = 0; for (let k = 1; k <= 3; k++) c3 += marginalSingleCost(it, have + k, use3);
+          opts.push({ q: 3, c: c3 });
+        }
+        for (const o of opts) {
+          if (spent + o.c > budget + EPS) continue;
+          const v = v1 * o.q;
+          const ratio = o.c <= EPS ? 1e12 + v : v / o.c;
+          if (ratio > bestRatio + EPS || (Math.abs(ratio - bestRatio) <= EPS && v > bestVal)) { best = it; bestOpt = o; bestRatio = ratio; bestVal = v; }
+        }
+      }
+      if (!best) break;
+      qty[best.id] = (qty[best.id] || 0) + bestOpt.q;
+      spent += bestOpt.c;
+    }
+    return spent;
+  }
+
+  function poolValue(cands, qty, strategy) { let v = 0; for (const it of cands) v += valueOfUnit(it, strategy) * (qty[it.id] || 0); return v; }
+
+  function localSearch(cands, budget, strategy, use3, qty, costFn) {
+    for (let loop = 0; loop < 60; loop++) {
+      let moved = false;
+      const curV = poolValue(cands, qty, strategy);
+      outer:
+      for (const a of cands) {
+        if (!(qty[a.id] > 0)) continue;
+        for (const b of cands) {
+          if (a.id === b.id || valueOfUnit(b, strategy) <= 0) continue;
+          const t = { ...qty }; t[a.id]--; t[b.id] = (t[b.id] || 0) + 1;
+          if (costFn(t) <= budget + EPS && poolValue(cands, t, strategy) > curV + EPS) { Object.assign(qty, t); moved = true; break outer; }
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
+  function runPool(cands, budget, strategy, use3, base) {
+    base = base || {};
+    const qty = {};
+    const costFn = t => {
+      let c = 0;
+      for (const it of cands) {
+        const add = t[it.id] || 0; if (!add) continue;
+        const b0 = base[it.id] || 0;
+        for (let k = 1; k <= add; k++) c += marginalSingleCost(it, b0 + k, use3);
+      }
+      return c;
+    };
+    greedyFill(cands, budget, strategy, use3, qty, base, 0);
+    localSearch(cands, budget, strategy, use3, qty, costFn);
+    greedyFill(cands, budget, strategy, use3, qty, base, costFn(qty));
+    localSearch(cands, budget, strategy, use3, qty, costFn);
+    return { qty, spent: costFn(qty) };
+  }
+
+  const isSky = it => ["Raket", "Fontæne", "Bomberør/romerlys"].includes(it.type) || /raket|fontæne|fountain|bomb|rør|tube/i.test(it.name);
+  const isSmall = it => ["Junior", "Knald & hyl"].includes(it.type) || it.price <= 60;
+
+  /**
+   * items: cleaned dataset
+   * opts: { budget, stores: [host]|null, strategy: 'nem'|'blandet'|'skud'|'kaliber', use3for2, keepExisting, existing: [{item, qty}] }
+   */
+  function optimize(items, opts) {
+    const budget = Math.max(0, Number(opts.budget) || 0);
+    const use3 = !!opts.use3for2;
+    const stores = opts.stores && opts.stores.length ? new Set(opts.stores) : null;
+    const strategy = opts.strategy || "nem";
+    const existing = (opts.keepExisting ? (opts.existing || []) : []).filter(l => l.qty > 0);
+    const keptCost = priceLines(existing, { use3for2: use3 }).pay;
+    const remaining = Math.max(0, budget - keptCost);
+    const base = {};
+    existing.forEach(l => { base[l.item.id] = (base[l.item.id] || 0) + l.qty; });
+
+    const pool = items.filter(it => !it.category && (!stores || stores.has(it.host)));
+    let cands;
+    if (strategy === "skud") cands = pool.filter(it => it.skud > 0);
+    else cands = pool.filter(it => it.nem > 0);
+    if (strategy === "kaliber") cands = cands.filter(it => it.kaliber >= 25);
+
+    const added = {};
+    const mergeAdd = q => { for (const [id, n] of Object.entries(q)) if (n > 0) added[id] = (added[id] || 0) + n; };
+    if (remaining > 0 && cands.length) {
+      if (strategy === "blandet") {
+        const cats = [
+          { share: 0.6, f: it => it.type === "Batteri" && !isSmall(it) },
+          { share: 0.25, f: it => isSky(it) && it.type !== "Batteri" && !isSmall(it) },
+          { share: 0.15, f: it => isSmall(it) },
+        ];
+        let spentTotal = 0;
+        for (const c of cats) {
+          const sub = cands.filter(c.f);
+          if (!sub.length) continue;
+          const r = runPool(sub, remaining * c.share, "nem", use3, base);
+          mergeAdd(r.qty);
+          spentTotal += r.spent;
+        }
+        const base2 = { ...base };
+        for (const [id, n] of Object.entries(added)) base2[id] = (base2[id] || 0) + n;
+        mergeAdd(runPool(cands, Math.max(0, remaining - spentTotal), "nem", use3, base2).qty);
+      } else {
+        mergeAdd(runPool(cands, remaining, strategy, use3, base).qty);
+      }
+    }
+    const byId = new Map(items.map(it => [it.id, it]));
+    const mk = obj => Object.entries(obj).filter(([, q]) => q > 0).map(([id, qty]) => ({ item: byId.get(id), qty }));
+    let addLines = mk(added);
+    const mergeAll = adds => {
+      const m = new Map();
+      for (const l of existing) { const e = m.get(l.item.id); if (e) e.qty += l.qty; else m.set(l.item.id, { item: l.item, qty: l.qty }); }
+      for (const l of adds) { const e = m.get(l.item.id); if (e) e.qty += l.qty; else m.set(l.item.id, { item: l.item, qty: l.qty }); }
+      return [...m.values()];
+    };
+    let all = mergeAll(addLines);
+    let pr = priceLines(all, { use3for2: use3 });
+    let guard = 0;
+    while (pr.pay > budget + EPS && addLines.length && guard++ < 5000) {
+      addLines.sort((a, b) => valueOfUnit(a.item, strategy) - valueOfUnit(b.item, strategy));
+      addLines[0].qty--;
+      addLines = addLines.filter(l => l.qty > 0);
+      all = mergeAll(addLines);
+      pr = priceLines(all, { use3for2: use3 });
+    }
+    const t = totals(all);
+    return {
+      kept: existing.map(l => ({ item: l.item, qty: l.qty })),
+      added: addLines,
+      all,
+      keptCost: round2(keptCost),
+      total: pr.pay, full: pr.full, save: pr.save,
+      remaining: round2(budget - pr.pay),
+      overKept: keptCost > budget + EPS,
+      nem: t.nem, skud: t.skud, count: t.count,
+    };
+  }
+
+  const api = { priceLines, totals, optimize, round2 };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  root.KrudtLogic = api;
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
+<script>
+const DATA = [{"id":"p0","host":"afac.dk","store":"AFAC","name":"Aalborg, Batteri, 25 skud, Ø25","type":"Batteri","price":349.95,"deal":"","deal3for2":false,"nem":25,"skud":25,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://afac.dk/fyrvaerkeri/japan/batterier/aalborg-batteri-25-skud-oe25-alb4","g_pr_kr":0.0714,"skud_pr_kr":0.0714,"sek_pr_kr":null,"storeRank":11,"storeRankOf":13},{"id":"p1","host":"afac.dk","store":"AFAC","name":"Aalborg Infinity 38 skud","type":"Batteri","price":199.95,"deal":"","deal3for2":false,"nem":38,"skud":38,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://afac.dk/fyrvaerkeri/japan/batterier/aalborg-infinite-38-skud-alb38","g_pr_kr":0.19,"skud_pr_kr":0.19,"sek_pr_kr":null,"storeRank":5,"storeRankOf":13},{"id":"p2","host":"afac.dk","store":"AFAC","name":"TRIPLEX, URBAN SPLASH, 36 skud Ø20","type":"Batteri","price":299.95,"deal":"","deal3for2":false,"nem":36,"skud":36,"sek":null,"kaliber":20,"kalSrc":"navn","url":"https://afac.dk/fyrvaerkeri/japan/batterier/bateria-urban-26-skud-oe20-txb739","g_pr_kr":0.12,"skud_pr_kr":0.12,"sek_pr_kr":null,"storeRank":6,"storeRankOf":13},{"id":"p3","host":"afac.dk","store":"AFAC","name":"PowerBlock, Budo, 36 skud","type":"Batteri","price":299.95,"deal":"","deal3for2":false,"nem":36,"skud":36,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://afac.dk/fyrvaerkeri/japan/batterier/japan-powerblock-budo-36-skud-ap11","g_pr_kr":0.12,"skud_pr_kr":0.12,"sek_pr_kr":null,"storeRank":7,"storeRankOf":13},{"id":"p4","host":"afac.dk","store":"AFAC","name":"PowerBlock, Kendo, 19 skud","type":"Batteri","price":169.95,"deal":"","deal3for2":false,"nem":19,"skud":19,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://afac.dk/fyrvaerkeri/japan/batterier/japan-powerblock-kendu-19-skud-ap10","g_pr_kr":0.1118,"skud_pr_kr":0.1118,"sek_pr_kr":null,"storeRank":8,"storeRankOf":13},{"id":"p5","host":"afac.dk","store":"AFAC","name":"JP, TAKEDA, batteri, 42 skud Ø25","type":"Batteri","price":499.95,"deal":"","deal3for2":false,"nem":42,"skud":42,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://afac.dk/fyrvaerkeri/japan/batterier/jp-takeda-batteri-42-skud-oe25-jb42","g_pr_kr":0.084,"skud_pr_kr":0.084,"sek_pr_kr":null,"storeRank":10,"storeRankOf":13},{"id":"p6","host":"afac.dk","store":"AFAC","name":"Golden Burst, Batteri, 19 skud, Ø30","type":"Batteri","price":399.95,"deal":"","deal3for2":false,"nem":19,"skud":19,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://afac.dk/fyrvaerkeri/japan/batterier/logf-golden-burst-batteri-19-skud-oe30-lpb19","g_pr_kr":0.0475,"skud_pr_kr":0.0475,"sek_pr_kr":null,"storeRank":13,"storeRankOf":13},{"id":"p7","host":"afac.dk","store":"AFAC","name":"PowerBlock, Kyudo, Batteri, 19 skud, Ø30","type":"Batteri","price":399.95,"deal":"","deal3for2":false,"nem":304,"skud":19,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://afac.dk/fyrvaerkeri/japan/batterier/powerblock-batteri-19-skud-oe30-ap19","g_pr_kr":0.7601,"skud_pr_kr":0.0475,"sek_pr_kr":null,"storeRank":4,"storeRankOf":13},{"id":"p8","host":"afac.dk","store":"AFAC","name":"PowerBlock, Batteri, 25 skud, Ø25","type":"Batteri","price":399.95,"deal":"","deal3for2":false,"nem":25,"skud":25,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://afac.dk/fyrvaerkeri/japan/batterier/powerblock-batteri-25-skud-oe25","g_pr_kr":0.0625,"skud_pr_kr":0.0625,"sek_pr_kr":null,"storeRank":12,"storeRankOf":13},{"id":"p9","host":"afac.dk","store":"AFAC","name":"PowerBlock, Okinawa, Batteri, 36 sk. Ø25","type":"Batteri","price":499.95,"deal":"","deal3for2":false,"nem":388.8,"skud":36,"sek":null,"kaliber":26,"kalSrc":"felt","url":"https://afac.dk/fyrvaerkeri/japan/batterier/powerblock-batteri-36-skud-oe25-ap33","g_pr_kr":0.7777,"skud_pr_kr":0.072,"sek_pr_kr":null,"storeRank":3,"storeRankOf":13},{"id":"p10","host":"afac.dk","store":"AFAC","name":"TRIPLEX, SMILE TIME, 20 SKUD, 20MM","type":"Batteri","price":199.95,"deal":"","deal3for2":false,"nem":20,"skud":20,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://afac.dk/fyrvaerkeri/japan/batterier/triplex-smile-time-20-skud-20mm-txb773","g_pr_kr":0.1,"skud_pr_kr":0.1,"sek_pr_kr":null,"storeRank":9,"storeRankOf":13},{"id":"p11","host":"afac.dk","store":"AFAC","name":"JP, fontæne, Aso (Guld til Cracking)","type":"Fontæne","price":199.95,"deal":"","deal3for2":false,"nem":180,"skud":1,"sek":null,"kaliber":10,"kalSrc":"felt","url":"https://afac.dk/fyrvaerkeri/japan/fontaener/japan-fontaene-guld-til-cracking-jf25","g_pr_kr":0.9002,"skud_pr_kr":0.005,"sek_pr_kr":null,"storeRank":2,"storeRankOf":13},{"id":"p12","host":"afac.dk","store":"AFAC","name":"Japan Kunai, Raketbombe Sortiment 4 dele","type":"Sortiment","price":249.95,"deal":"","deal3for2":false,"nem":260,"skud":null,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://afac.dk/fyrvaerkeri/japan/raketter/japan-kunai-raketbombe-sortiment-4-dele-jr4","g_pr_kr":1.0402,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":1,"storeRankOf":13},{"id":"p13","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Inferno Rush - 19 skud","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":361,"skud":19,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/19-skuds","g_pr_kr":0.9048,"skud_pr_kr":0.0476,"sek_pr_kr":null,"storeRank":16,"storeRankOf":25},{"id":"p14","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Starfall gold - 21 skud","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":168,"skud":21,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/21-skuds-batteri","g_pr_kr":0.8442,"skud_pr_kr":0.1055,"sek_pr_kr":null,"storeRank":18,"storeRankOf":25},{"id":"p15","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Afskydnings stativ","type":"Andet","price":40,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/afskydnings-stativ","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p16","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Ammunition til konfettipistol","type":"Andet","price":20,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/ammunition-til-konfettipistol","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p17","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Angel dust - 70 skud","type":"Batteri","price":499,"deal":"","deal3for2":false,"nem":455,"skud":70,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/angel-dust-j-fireworks","g_pr_kr":0.9118,"skud_pr_kr":0.1403,"sek_pr_kr":null,"storeRank":15,"storeRankOf":25},{"id":"p18","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Balls on fire - 36 skud","type":"Batteri","price":325,"deal":"","deal3for2":false,"nem":435,"skud":36,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/balls-on-fire","g_pr_kr":1.3385,"skud_pr_kr":0.1108,"sek_pr_kr":null,"storeRank":3,"storeRankOf":25},{"id":"p19","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Bengalske Fakler","type":"Andet","price":30,"deal":"","deal3for2":false,"nem":18,"skud":null,"sek":60,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/bengalsk-flamme-ass-farver-dpa","g_pr_kr":0.6,"skud_pr_kr":null,"sek_pr_kr":2,"storeRank":22,"storeRankOf":25},{"id":"p20","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Bengalske Fakler 3 stk.","type":"Andet","price":75,"deal":"","deal3for2":false,"nem":18,"skud":null,"sek":60,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/bengalske-flammer-3-stk-ass","g_pr_kr":0.24,"skud_pr_kr":null,"sek_pr_kr":0.8,"storeRank":23,"storeRankOf":25},{"id":"p21","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Bengalske Fakler 6 stk.","type":"Andet","price":125,"deal":"","deal3for2":false,"nem":18,"skud":null,"sek":60,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/bengalske-flammer-6-stk","g_pr_kr":0.144,"skud_pr_kr":null,"sek_pr_kr":0.48,"storeRank":24,"storeRankOf":25},{"id":"p22","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Bomberør 5 stk.","type":"Bomberør/romerlys","price":99,"deal":"","deal3for2":false,"nem":125,"skud":5,"sek":null,"kaliber":19,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/bomberor-5-stk","g_pr_kr":1.2626,"skud_pr_kr":0.0505,"sek_pr_kr":null,"storeRank":6,"storeRankOf":25},{"id":"p23","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Bordbombe sortiment guld","type":"Sortiment","price":40,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/bordbombe-sortiment-guld","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p24","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Bordbombe sortiment sølv","type":"Sortiment","price":40,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/bordbombe-sortiment-solv","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p25","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"China Funke 2 - 54 skud","type":"Batteri","price":479,"deal":"","deal3for2":false,"nem":495,"skud":54,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/china-funke-2","g_pr_kr":1.0334,"skud_pr_kr":0.1127,"sek_pr_kr":null,"storeRank":11,"storeRankOf":25},{"id":"p26","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Colormix 25 - 25 skud","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":150,"skud":25,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/colormix-25","g_pr_kr":0.7538,"skud_pr_kr":0.1256,"sek_pr_kr":null,"storeRank":21,"storeRankOf":25},{"id":"p27","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Damn Good - 30 skud","type":"Batteri","price":499,"deal":"","deal3for2":false,"nem":439,"skud":30,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/damn-good-j-fireworks","g_pr_kr":0.8798,"skud_pr_kr":0.0601,"sek_pr_kr":null,"storeRank":17,"storeRankOf":25},{"id":"p28","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Final Colours 19 skud","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":380,"skud":19,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/final-colours-19-skud","g_pr_kr":0.9524,"skud_pr_kr":0.0476,"sek_pr_kr":null,"storeRank":14,"storeRankOf":25},{"id":"p29","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Fregatten bellona - 70 skud","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":462,"skud":70,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/fregatten-bellona-70-skud","g_pr_kr":1.1579,"skud_pr_kr":0.1754,"sek_pr_kr":null,"storeRank":8,"storeRankOf":25},{"id":"p30","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Fregatten Niels juel - 49 skud","type":"Batteri","price":299,"deal":"","deal3for2":false,"nem":422,"skud":49,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/fregatten-niels-juel-49-skud","g_pr_kr":1.4114,"skud_pr_kr":0.1639,"sek_pr_kr":null,"storeRank":2,"storeRankOf":25},{"id":"p31","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Fregatten sjælland - 49 skud","type":"Batteri","price":299,"deal":"","deal3for2":false,"nem":323,"skud":49,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/fregatten-sjaelland-49-skud","g_pr_kr":1.0803,"skud_pr_kr":0.1639,"sek_pr_kr":null,"storeRank":10,"storeRankOf":25},{"id":"p32","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Fregatten tordenskjold - 64 skud","type":"Batteri","price":375,"deal":"","deal3for2":false,"nem":422,"skud":64,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/fregatten-tordenskjold-64-skud","g_pr_kr":1.1253,"skud_pr_kr":0.1707,"sek_pr_kr":null,"storeRank":9,"storeRankOf":25},{"id":"p33","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Golden sky","type":"Andet","price":249,"deal":"","deal3for2":false,"nem":245,"skud":null,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/golden-sky","g_pr_kr":0.9839,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":13,"storeRankOf":25},{"id":"p34","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Happy - 25 skud","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":162,"skud":25,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/happy-j-fireworks","g_pr_kr":0.8141,"skud_pr_kr":0.1256,"sek_pr_kr":null,"storeRank":19,"storeRankOf":25},{"id":"p35","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Huzzah - 25 skud","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":200,"skud":25,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/huzzah-25-skud","g_pr_kr":1.005,"skud_pr_kr":0.1256,"sek_pr_kr":null,"storeRank":12,"storeRankOf":25},{"id":"p36","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Macro cosmos lll - 10 skud","type":"Batteri","price":65,"deal":"","deal3for2":false,"nem":100,"skud":10,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/macro-cosmos-lll-10-skud","g_pr_kr":1.5385,"skud_pr_kr":0.1538,"sek_pr_kr":null,"storeRank":1,"storeRankOf":25},{"id":"p37","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Magic - 16 skud","type":"Batteri","price":99,"deal":"","deal3for2":false,"nem":120,"skud":16,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/magic","g_pr_kr":1.2121,"skud_pr_kr":0.1616,"sek_pr_kr":null,"storeRank":7,"storeRankOf":25},{"id":"p38","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Auric boom","type":"Andet","price":149,"deal":"","deal3for2":false,"nem":190,"skud":null,"sek":180,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/melodi-time-3","g_pr_kr":1.2752,"skud_pr_kr":null,"sek_pr_kr":1.2081,"storeRank":5,"storeRankOf":25},{"id":"p39","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"OMG! Og My God - 12 skud","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":152,"skud":12,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/omg-og-my-god","g_pr_kr":0.7638,"skud_pr_kr":0.0603,"sek_pr_kr":null,"storeRank":20,"storeRankOf":25},{"id":"p40","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Pump it up - 36 skud","type":"Batteri","price":325,"deal":"","deal3for2":false,"nem":435,"skud":36,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/pump-it-up","g_pr_kr":1.3385,"skud_pr_kr":0.1108,"sek_pr_kr":null,"storeRank":4,"storeRankOf":25},{"id":"p41","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Rysler","type":"Andet","price":10,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://krudtkammeret.dk/produkt/rysler","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p42","host":"krudtkammeret.dk","store":"Krudtkammeret","name":"Usain Volt! - 84 skud","type":"Batteri","price":499,"deal":"","deal3for2":false,"nem":2,"skud":84,"sek":15,"kaliber":20,"kalSrc":"felt","url":"https://krudtkammeret.dk/produkt/usain-volt","g_pr_kr":0.004,"skud_pr_kr":0.1683,"sek_pr_kr":0.0301,"storeRank":25,"storeRankOf":25},{"id":"p43","host":"bilka.dk","store":"Bilka","name":"Aflysningsforsikring Gemstone festfyrværkerishow Deluxe Musik","type":"Andet","price":3999,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/aflysningsforsikring-gemstone-festfyrvaerkerishow-deluxe-musik/200038511/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p44","host":"bilka.dk","store":"Bilka","name":"Aflysningsforsikring Gemstone festfyrværkerishow Deluxe","type":"Andet","price":2999,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/aflysningsforsikring-gemstone-festfyrvaerkerishow-deluxe/200038510/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p45","host":"bilka.dk","store":"Bilka","name":"Aflysningsforsikring Gemstone festfyrværkerishow Lux","type":"Andet","price":2499,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/aflysningsforsikring-gemstone-festfyrvaerkerishow-lux/200038509/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p46","host":"bilka.dk","store":"Bilka","name":"Big Bang 3\" kugleraket - krudtnr. 44","type":"Raket","price":59,"deal":"3 for 2","deal3for2":true,"nem":73,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/big-bang-3-kugleraket-krudtnr-44/200178688/","g_pr_kr":1.2373,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":26,"storeRankOf":48},{"id":"p47","host":"bilka.dk","store":"Bilka","name":"Big Bang sortiment - krudtnr. 14","type":"Sortiment","price":300,"deal":"3 for 2","deal3for2":true,"nem":291.1,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/big-bang-sortiment-krudtnr-14/200313077/","g_pr_kr":0.9703,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":40,"storeRankOf":48},{"id":"p48","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Black Wolf kugleraketter 4-pak - krudtnr. 48","type":"Raket","price":199,"deal":"3 for 2","deal3for2":true,"nem":180,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-black-wolf-kugleraketter-4-pak-krudtnr-48/200353372/","g_pr_kr":0.9045,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":44,"storeRankOf":48},{"id":"p49","host":"bilka.dk","store":"Bilka","name":"Dark Spirit fontæne - krudtnr. 6","type":"Fontæne","price":99,"deal":"3 for 2","deal3for2":true,"nem":120,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-fontaene-krudtnr-6/200313068/","g_pr_kr":1.2121,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":30,"storeRankOf":48},{"id":"p50","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Golden Crown raket - krudtnr. 77","type":"Raket","price":59,"deal":"3 for 2","deal3for2":true,"nem":47,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-golden-crown-raket-krudtnr-77/200178687/","g_pr_kr":0.7966,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":46,"storeRankOf":48},{"id":"p51","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Golden Sky raketsortiment 9-pak - krudtnr. 79","type":"Raket","price":299,"deal":"3 for 2","deal3for2":true,"nem":186.4,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-golden-sky-raketsortiment-9-pak-krudtnr-79/200353376/","g_pr_kr":0.6234,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":47,"storeRankOf":48},{"id":"p52","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Heavens Light batteri 36 skud - krudtnr. 61","type":"Batteri","price":199,"deal":"3 for 2","deal3for2":true,"nem":350,"skud":36,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/dark-spirit-heavens-light-batteri-36-skud-krudtnr-61/200353375/","g_pr_kr":1.7588,"skud_pr_kr":0.1809,"sek_pr_kr":null,"storeRank":9,"storeRankOf":48},{"id":"p53","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Maximum sortiment - krudtnr. 34","type":"Sortiment","price":500,"deal":"3 for 2","deal3for2":true,"nem":585.8,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-maximum-sortiment-krudtnr-34/200313075/","g_pr_kr":1.1716,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":32,"storeRankOf":48},{"id":"p54","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Moonlight raketsortiment 4-pak - krudtnr. 78","type":"Raket","price":119,"deal":"3 for 2","deal3for2":true,"nem":140,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-moonlight-raketsortiment-4-pak-krudtnr-78/200178665/","g_pr_kr":1.1765,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":31,"storeRankOf":48},{"id":"p55","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Single Flash bomberør - krudtnr. 4 (pris pr. stk., sælges á 2 stk.)","type":"Bomberør/romerlys","price":5.5,"deal":"3 for 2","deal3for2":true,"nem":6,"skud":1,"sek":null,"kaliber":19,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/dark-spirit-single-flash-bomberoer-krudtnr-4/200313079/","g_pr_kr":1.0909,"skud_pr_kr":0.1818,"sek_pr_kr":null,"storeRank":35,"storeRankOf":48},{"id":"p56","host":"bilka.dk","store":"Bilka","name":"Dark Spirit Supreme 4.0 sortiment - krudtnr. 49","type":"Sortiment","price":300,"deal":"3 for 2","deal3for2":true,"nem":449.2,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/dark-spirit-supreme-4-0-sortiment-krudtnr-49/200313070/","g_pr_kr":1.4973,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":14,"storeRankOf":48},{"id":"p57","host":"bilka.dk","store":"Bilka","name":"Gemstone actinolite 21 skud #12 - fyrværkeri","type":"Batteri","price":199,"deal":"3 for 2","deal3for2":true,"nem":283.9,"skud":21,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-actinolite-21-skud-12-fyrvaerkeri/200401980/","g_pr_kr":1.4266,"skud_pr_kr":0.1055,"sek_pr_kr":null,"storeRank":17,"storeRankOf":48},{"id":"p58","host":"bilka.dk","store":"Bilka","name":"Gemstone Amber batteri 200 skud - krudtnr. 11","type":"Batteri","price":999,"deal":"3 for 2","deal3for2":true,"nem":1300,"skud":200,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-amber-batteri-200-skud-krudtnr-11/200353358/","g_pr_kr":1.3013,"skud_pr_kr":0.2002,"sek_pr_kr":null,"storeRank":22,"storeRankOf":48},{"id":"p59","host":"bilka.dk","store":"Bilka","name":"Gemstone Azurite batteri 72 skud - krudtnr. 10","type":"Batteri","price":999,"deal":"3 for 2","deal3for2":true,"nem":1342.8,"skud":72,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-azurite-batteri-72-skud-krudtnr-10/200353359/","g_pr_kr":1.3441,"skud_pr_kr":0.0721,"sek_pr_kr":null,"storeRank":20,"storeRankOf":48},{"id":"p60","host":"bilka.dk","store":"Bilka","name":"Gemstone datolite 85 skud #40 - fyrværkeri","type":"Batteri","price":199,"deal":"3 for 2","deal3for2":true,"nem":242,"skud":85,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/gemstone-datolite-85-skud-40-fyrvaerkeri/200401981/","g_pr_kr":1.2161,"skud_pr_kr":0.4271,"sek_pr_kr":null,"storeRank":28,"storeRankOf":48},{"id":"p61","host":"bilka.dk","store":"Bilka","name":"Gemstone Emerald batteri 80 skud - krudtnr. 17","type":"Batteri","price":799,"deal":"3 for 2","deal3for2":true,"nem":928,"skud":80,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-emerald-batteri-80-skud-krudtnr-17/200353361/","g_pr_kr":1.1615,"skud_pr_kr":0.1001,"sek_pr_kr":null,"storeRank":33,"storeRankOf":48},{"id":"p62","host":"bilka.dk","store":"Bilka","name":"Gemstone Flourite batteri 105 skud - krudtnr. 8","type":"Batteri","price":999,"deal":"3 for 2","deal3for2":true,"nem":1354.5,"skud":105,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-flourite-batteri-105-skud-krudtnr-8/200353355/","g_pr_kr":1.3559,"skud_pr_kr":0.1051,"sek_pr_kr":null,"storeRank":19,"storeRankOf":48},{"id":"p63","host":"bilka.dk","store":"Bilka","name":"Gemstone hematite 61 skud #41 - fyrværkeri","type":"Batteri","price":599,"deal":"3 for 2","deal3for2":true,"nem":894.5,"skud":61,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/gemstone-hematite-nbsp-61-skud-41-fyrvaerkeri/200401983/","g_pr_kr":1.4933,"skud_pr_kr":0.1018,"sek_pr_kr":null,"storeRank":15,"storeRankOf":48},{"id":"p64","host":"bilka.dk","store":"Bilka","name":"Gemstone marcasite 61 skud #65 - fyrværkeri","type":"Batteri","price":599,"deal":"3 for 2","deal3for2":true,"nem":934,"skud":61,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/gemstone-marcasite-61-skud-65-fyrvaerkeri/200401984/","g_pr_kr":1.5593,"skud_pr_kr":0.1018,"sek_pr_kr":null,"storeRank":13,"storeRankOf":48},{"id":"p65","host":"bilka.dk","store":"Bilka","name":"Gemstone painite 100 skud #66 - fyrværkeri","type":"Batteri","price":799,"deal":"3 for 2","deal3for2":true,"nem":1380,"skud":100,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-painite-100-skud-66-fyrvaerkeri/200401982/","g_pr_kr":1.7272,"skud_pr_kr":0.1252,"sek_pr_kr":null,"storeRank":11,"storeRankOf":48},{"id":"p66","host":"bilka.dk","store":"Bilka","name":"Gemstone Peridot batteri 25 skud - krudtnr. 38","type":"Batteri","price":499,"deal":"3 for 2","deal3for2":true,"nem":497.8,"skud":25,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-peridot-batteri-25-skud-krudtnr-38/200353367/","g_pr_kr":0.9976,"skud_pr_kr":0.0501,"sek_pr_kr":null,"storeRank":38,"storeRankOf":48},{"id":"p67","host":"bilka.dk","store":"Bilka","name":"Gemstone Petalite batteri 97 skud - krudtnr. 15","type":"Batteri","price":999,"deal":"3 for 2","deal3for2":true,"nem":1398.8,"skud":97,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/gemstone-petalite-batteri-97-skud-krudtnr-15/200353360/","g_pr_kr":1.4002,"skud_pr_kr":0.0971,"sek_pr_kr":null,"storeRank":18,"storeRankOf":48},{"id":"p68","host":"bilka.dk","store":"Bilka","name":"Gemstone Spinel batteri 81 skud - krudtnr. 29","type":"Batteri","price":499,"deal":"3 for 2","deal3for2":true,"nem":494,"skud":81,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-spinel-batteri-81-skud-krudtnr-29/200353365/","g_pr_kr":0.99,"skud_pr_kr":0.1623,"sek_pr_kr":null,"storeRank":39,"storeRankOf":48},{"id":"p69","host":"bilka.dk","store":"Bilka","name":"Gemstone Star Garnet batteri 28 skud - krudtnr. 32","type":"Batteri","price":499,"deal":"3 for 2","deal3for2":true,"nem":500,"skud":28,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-star-garnet-batteri-28-skud-krudtnr-32/200353366/","g_pr_kr":1.002,"skud_pr_kr":0.0561,"sek_pr_kr":null,"storeRank":36,"storeRankOf":48},{"id":"p70","host":"bilka.dk","store":"Bilka","name":"Gemstone Tanzanite batteri 45 skud - krudtnr. 23","type":"Batteri","price":599,"deal":"3 for 2","deal3for2":true,"nem":870,"skud":45,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-tanzanite-batteri-45-skud-krudtnr-23/200353362/","g_pr_kr":1.4524,"skud_pr_kr":0.0751,"sek_pr_kr":null,"storeRank":16,"storeRankOf":48},{"id":"p71","host":"bilka.dk","store":"Bilka","name":"Gemstone Tourmaline batteri 72 skud - krudtnr. 27","type":"Batteri","price":699,"deal":"3 for 2","deal3for2":true,"nem":868,"skud":72,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/gemstone-tourmaline-batteri-72-skud-krudtnr-27/200353363/","g_pr_kr":1.2418,"skud_pr_kr":0.103,"sek_pr_kr":null,"storeRank":25,"storeRankOf":48},{"id":"p72","host":"bilka.dk","store":"Bilka","name":"Hundepropper 25-pak - krudtnr. 37","type":"Andet","price":20,"deal":"3 for 2","deal3for2":true,"nem":0.6,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/hundepropper-25-pak-krudtnr-37/200353380/","g_pr_kr":0.03,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":48,"storeRankOf":48},{"id":"p73","host":"bilka.dk","store":"Bilka","name":"Hundeproppistol - krudtnr. 88","type":"Andet","price":20,"deal":"3 for 2","deal3for2":true,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/hundeproppistol-krudtnr-88/200353379/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p74","host":"bilka.dk","store":"Bilka","name":"Joker fontænesortiment 5-pak - krudtnr. 20","type":"Fontæne","price":129,"deal":"3 for 2","deal3for2":true,"nem":117.6,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/joker-fontaenesortiment-5-pak-krudtnr-20/200353369/","g_pr_kr":0.9116,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":43,"storeRankOf":48},{"id":"p75","host":"bilka.dk","store":"Bilka","name":"LED Fireworks 2D dekoration","type":"Andet","price":999,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/led-fireworks-2d-dekoration/200299658/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p76","host":"bilka.dk","store":"Bilka","name":"LED Fireworks dekoration - 180 LED","type":"Andet","price":99,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/led-fireworks-dekoration-180-led/200299655/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p77","host":"bilka.dk","store":"Bilka","name":"LED Fireworks dekoration med jordspyd - 180 LED","type":"Andet","price":99,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/led-fireworks-dekoration-med-jordspyd-180-led/200299656/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p78","host":"bilka.dk","store":"Bilka","name":"LED Fireworks Starburst flaske - 60 LED","type":"Andet","price":49,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/led-fireworks-starburst-flaske-60-led/200299654/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p79","host":"bilka.dk","store":"Bilka","name":"LED Fireworks Starburst kæde - 12x8 LED","type":"Andet","price":69,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/led-fireworks-starburst-kaede-12x8-led/200299653/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p80","host":"bilka.dk","store":"Bilka","name":"Pink Fireworks batteri 16 skud - krudtnr. 19","type":"Batteri","price":119,"deal":"3 for 2","deal3for2":true,"nem":103,"skud":16,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/pink-fireworks-batteri-16-skud-krudtnr-19/200353368/","g_pr_kr":0.8655,"skud_pr_kr":0.1345,"sek_pr_kr":null,"storeRank":45,"storeRankOf":48},{"id":"p81","host":"bilka.dk","store":"Bilka","name":"Powder no. 1 batteri 19 skud - krudtnr. 101","type":"Batteri","price":119,"deal":"3 for 2","deal3for2":true,"nem":212.8,"skud":19,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-1-batteri-19-skud-krudtnr-101/200353381/","g_pr_kr":1.7882,"skud_pr_kr":0.1597,"sek_pr_kr":null,"storeRank":8,"storeRankOf":48},{"id":"p82","host":"bilka.dk","store":"Bilka","name":"Powder no. 10 batteri 40 skud - krudtnr. 110","type":"Batteri","price":269,"deal":"3 for 2","deal3for2":true,"nem":600,"skud":40,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-10-batteri-40-skud-krudtnr-110/200353389/","g_pr_kr":2.2305,"skud_pr_kr":0.1487,"sek_pr_kr":null,"storeRank":2,"storeRankOf":48},{"id":"p83","host":"bilka.dk","store":"Bilka","name":"Powder no. 15 55 skud #116 - fyrværkeri","type":"Batteri","price":299,"deal":"3 for 2","deal3for2":true,"nem":597,"skud":55,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-15-55-skud-116-fyrvaerkeri/200401970/","g_pr_kr":1.9967,"skud_pr_kr":0.1839,"sek_pr_kr":null,"storeRank":4,"storeRankOf":48},{"id":"p84","host":"bilka.dk","store":"Bilka","name":"Powder no. 2 batteri 16 skud - krudtnr. 102","type":"Batteri","price":39,"deal":"3 for 2","deal3for2":true,"nem":96.2,"skud":16,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-2-batteri-16-skud-krudtnr-102/200353382/","g_pr_kr":2.4667,"skud_pr_kr":0.4103,"sek_pr_kr":null,"storeRank":1,"storeRankOf":48},{"id":"p85","host":"bilka.dk","store":"Bilka","name":"Powder no. 3 batteri 36 skud - krudtnr. 103","type":"Batteri","price":199,"deal":"3 for 2","deal3for2":true,"nem":393.7,"skud":36,"sek":null,"kaliber":26,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-3-batteri-36-skud-krudtnr-103/200353383/","g_pr_kr":1.9784,"skud_pr_kr":0.1809,"sek_pr_kr":null,"storeRank":5,"storeRankOf":48},{"id":"p86","host":"bilka.dk","store":"Bilka","name":"Powder no. 4 batteri 49 skud - krudtnr. 104","type":"Batteri","price":299,"deal":"3 for 2","deal3for2":true,"nem":612.5,"skud":49,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-4-batteri-49-skud-krudtnr-104/200353384/","g_pr_kr":2.0485,"skud_pr_kr":0.1639,"sek_pr_kr":null,"storeRank":3,"storeRankOf":48},{"id":"p87","host":"bilka.dk","store":"Bilka","name":"Powder no. 5 batteri 27 skud - krudtnr. 105","type":"Batteri","price":249,"deal":"3 for 2","deal3for2":true,"nem":458,"skud":27,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-5-batteri-27-skud-krudtnr-105/200353385/","g_pr_kr":1.8394,"skud_pr_kr":0.1084,"sek_pr_kr":null,"storeRank":7,"storeRankOf":48},{"id":"p88","host":"bilka.dk","store":"Bilka","name":"Powder no. 6 batteri 16 skud - krudtnr. 106","type":"Batteri","price":99,"deal":"3 for 2","deal3for2":true,"nem":192,"skud":16,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-6-batteri-16-skud-krudtnr-106/200353386/","g_pr_kr":1.9394,"skud_pr_kr":0.1616,"sek_pr_kr":null,"storeRank":6,"storeRankOf":48},{"id":"p89","host":"bilka.dk","store":"Bilka","name":"Powder no. 8 batteri 129 skud - krudtnr. 108","type":"Batteri","price":999,"deal":"3 for 2","deal3for2":true,"nem":1746,"skud":129,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/powder-no-8-batteri-129-skud-krudtnr-108/200353387/","g_pr_kr":1.7477,"skud_pr_kr":0.1291,"sek_pr_kr":null,"storeRank":10,"storeRankOf":48},{"id":"p90","host":"bilka.dk","store":"Bilka","name":"Powder no. 9 batteri 72 skud - krudtnr. 109","type":"Batteri","price":749,"deal":"3 for 2","deal3for2":true,"nem":1268.2,"skud":72,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/powder-no-9-batteri-72-skud-krudtnr-109/200353388/","g_pr_kr":1.6932,"skud_pr_kr":0.0961,"sek_pr_kr":null,"storeRank":12,"storeRankOf":48},{"id":"p91","host":"bilka.dk","store":"Bilka","name":"Sjove sikkerhedsbriller - fyrværkeri","type":"Andet","price":30,"deal":"3 for 2","deal3for2":true,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/sjove-sikkerhedsbriller-fyrvaerkeri/200178734/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p92","host":"bilka.dk","store":"Bilka","name":"Voksenhøreværn - krudtnr. 99","type":"Andet","price":100,"deal":"3 for 2","deal3for2":true,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.bilka.dk/produkter/voksenhoerevaern-krudtnr-99/200353356/","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p93","host":"bilka.dk","store":"Bilka","name":"Xplosion apex ignition #153 - fyrværkeri","type":"Batteri","price":1499,"deal":"3 for 2","deal3for2":true,"nem":1831.5,"skud":100,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-apex-ignition-153-fyrvaerkeri/200401977/","g_pr_kr":1.2218,"skud_pr_kr":0.0667,"sek_pr_kr":null,"storeRank":27,"storeRankOf":48},{"id":"p94","host":"bilka.dk","store":"Bilka","name":"Xplosion dynamite #152 - fyrværkeri","type":"Batteri","price":499,"deal":"3 for 2","deal3for2":true,"nem":499.6,"skud":26,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-dynamite-152-fyrvaerkeri/200401973/","g_pr_kr":1.0012,"skud_pr_kr":0.0521,"sek_pr_kr":null,"storeRank":37,"storeRankOf":48},{"id":"p95","host":"bilka.dk","store":"Bilka","name":"Xplosion inferno burst #155 - fyrværkeri","type":"Batteri","price":1499,"deal":"3 for 2","deal3for2":true,"nem":1973.4,"skud":108,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-inferno-burst-155-fyrvaerkeri/200401979/","g_pr_kr":1.3165,"skud_pr_kr":0.072,"sek_pr_kr":null,"storeRank":21,"storeRankOf":48},{"id":"p96","host":"bilka.dk","store":"Bilka","name":"Xplosion nitro #151 - fyrværkeri","type":"Batteri","price":499,"deal":"3 for 2","deal3for2":true,"nem":480,"skud":25,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-nitro-151-fyrvaerkeri/200401972/","g_pr_kr":0.9619,"skud_pr_kr":0.0501,"sek_pr_kr":null,"storeRank":41,"storeRankOf":48},{"id":"p97","host":"bilka.dk","store":"Bilka","name":"Xplosion nova xplode #156 - fyrværkeri","type":"Batteri","price":1199,"deal":"3 for 2","deal3for2":true,"nem":1497.3,"skud":78,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-nova-xplode-156-fyrvaerkeri/200401975/","g_pr_kr":1.2488,"skud_pr_kr":0.0651,"sek_pr_kr":null,"storeRank":24,"storeRankOf":48},{"id":"p98","host":"bilka.dk","store":"Bilka","name":"Xplosion pyroclasm #154 - fyrværkeri","type":"Batteri","price":1499,"deal":"3 for 2","deal3for2":true,"nem":1925.8,"skud":96,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-pyroclasm-154-fyrvaerkeri/200401978/","g_pr_kr":1.2847,"skud_pr_kr":0.064,"sek_pr_kr":null,"storeRank":23,"storeRankOf":48},{"id":"p99","host":"bilka.dk","store":"Bilka","name":"Xplosion rage strike #157 - fyrværkeri","type":"Batteri","price":1199,"deal":"3 for 2","deal3for2":true,"nem":1458,"skud":74,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-rage-strike-157-fyrvaerkeri/200401974/","g_pr_kr":1.216,"skud_pr_kr":0.0617,"sek_pr_kr":null,"storeRank":29,"storeRankOf":48},{"id":"p100","host":"bilka.dk","store":"Bilka","name":"Xplosion shadow strike #159 - fyrværkeri","type":"Batteri","price":899,"deal":"3 for 2","deal3for2":true,"nem":986.6,"skud":54,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-shadow-strike-159-fyrvaerkeri/200401976/","g_pr_kr":1.0974,"skud_pr_kr":0.0601,"sek_pr_kr":null,"storeRank":34,"storeRankOf":48},{"id":"p101","host":"bilka.dk","store":"Bilka","name":"Xplosion vortex #150 - fyrværkeri","type":"Batteri","price":499,"deal":"3 for 2","deal3for2":true,"nem":480,"skud":25,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.bilka.dk/produkter/xplosion-vortex-150-fyrvaerkeri/200401971/","g_pr_kr":0.9619,"skud_pr_kr":0.0501,"sek_pr_kr":null,"storeRank":42,"storeRankOf":48},{"id":"p102","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"3\" kugleraket","type":"Raket","price":99,"deal":"","deal3for2":false,"nem":53.8,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/3-kugleraket","g_pr_kr":0.5434,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":57,"storeRankOf":59},{"id":"p103","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Antonius batteri 80 skud","type":"Batteri","price":999,"deal":"","deal3for2":false,"nem":1992,"skud":80,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/antonius-batteri-80-skud","g_pr_kr":1.994,"skud_pr_kr":0.0801,"sek_pr_kr":null,"storeRank":6,"storeRankOf":59},{"id":"p104","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Aurum Compound","type":"Batteri","price":1599,"deal":"","deal3for2":false,"nem":1997,"skud":108,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/aurum-compound","g_pr_kr":1.2489,"skud_pr_kr":0.0675,"sek_pr_kr":null,"storeRank":32,"storeRankOf":59},{"id":"p105","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Batteri 127 skud","type":"Batteri","price":1099,"deal":"","deal3for2":false,"nem":1736.2,"skud":127,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/batteri-127-skud","g_pr_kr":1.5798,"skud_pr_kr":0.1156,"sek_pr_kr":null,"storeRank":15,"storeRankOf":59},{"id":"p106","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Blue Power","type":"Batteri","price":99,"deal":"","deal3for2":false,"nem":185.6,"skud":16,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/blue-power","g_pr_kr":1.8747,"skud_pr_kr":0.1616,"sek_pr_kr":null,"storeRank":8,"storeRankOf":59},{"id":"p107","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Bomberør 5 skud 20 mm","type":"Bomberør/romerlys","price":25,"deal":"","deal3for2":false,"nem":35,"skud":5,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/bomberoer-5-skud-20-mm","g_pr_kr":1.4,"skud_pr_kr":0.2,"sek_pr_kr":null,"storeRank":23,"storeRankOf":59},{"id":"p108","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Bomberør 5 skud 25 mm","type":"Bomberør/romerlys","price":59,"deal":"","deal3for2":false,"nem":49,"skud":5,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/bomberoer-5-skud-25-mm","g_pr_kr":0.8305,"skud_pr_kr":0.0847,"sek_pr_kr":null,"storeRank":50,"storeRankOf":59},{"id":"p109","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Cleopatra batteri 58 skud","type":"Batteri","price":449,"deal":"","deal3for2":false,"nem":487.6,"skud":58,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/cleopatra-batteri-58-skud","g_pr_kr":1.086,"skud_pr_kr":0.1292,"sek_pr_kr":null,"storeRank":42,"storeRankOf":59},{"id":"p110","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Color Fish Fountain","type":"Fontæne","price":79,"deal":"","deal3for2":false,"nem":180,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/color-fish-fountain","g_pr_kr":2.2785,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":3,"storeRankOf":59},{"id":"p111","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Comets Compound 75 skud","type":"Batteri","price":589,"deal":"","deal3for2":false,"nem":978.9,"skud":75,"sek":62,"kaliber":30,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/comets-compound-75-skud","g_pr_kr":1.662,"skud_pr_kr":0.1273,"sek_pr_kr":0.1053,"storeRank":13,"storeRankOf":59},{"id":"p112","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Denarius – 49 skuds batteri","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":338.1,"skud":49,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/denarius-49-skuds-batteri","g_pr_kr":1.699,"skud_pr_kr":0.2462,"sek_pr_kr":null,"storeRank":11,"storeRankOf":59},{"id":"p113","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Dramatic vinkelbatteri 30 skud","type":"Batteri","price":79,"deal":"","deal3for2":false,"nem":187,"skud":30,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/dramatic-vinkelbatteri-30-skud","g_pr_kr":2.3671,"skud_pr_kr":0.3797,"sek_pr_kr":null,"storeRank":2,"storeRankOf":59},{"id":"p114","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Dynamit Fountain 25 skud","type":"Batteri","price":29,"deal":"","deal3for2":false,"nem":35,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/dynamit-fountain-25-skud","g_pr_kr":1.2069,"skud_pr_kr":0.8621,"sek_pr_kr":null,"storeRank":38,"storeRankOf":59},{"id":"p115","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Efterår compound batteri 76 skud","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":486.4,"skud":76,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/efteraar-compound-batteri-76-skud","g_pr_kr":1.219,"skud_pr_kr":0.1905,"sek_pr_kr":null,"storeRank":36,"storeRankOf":59},{"id":"p116","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Fire Whirl batteri 145 skud","type":"Batteri","price":599,"deal":"","deal3for2":false,"nem":1320,"skud":145,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/fire-whirl-batteri-145-skud","g_pr_kr":2.2037,"skud_pr_kr":0.2421,"sek_pr_kr":null,"storeRank":4,"storeRankOf":59},{"id":"p117","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Fireball kugleraket 10 stk.","type":"Raket","price":329,"deal":"","deal3for2":false,"nem":409.6,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/fireball-kugleraket-10-stk","g_pr_kr":1.245,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":33,"storeRankOf":59},{"id":"p118","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Firehouse Sortiment","type":"Sortiment","price":549,"deal":"","deal3for2":false,"nem":643,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/firehouse-sortiment","g_pr_kr":1.1712,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":39,"storeRankOf":59},{"id":"p119","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Flame Ring fontæne sortiment 4 dele","type":"Fontæne","price":139,"deal":"","deal3for2":false,"nem":235,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/flame-ring-fontaene-sortiment-4-dele","g_pr_kr":1.6906,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":12,"storeRankOf":59},{"id":"p120","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Flighty Giga single shot 3-pak","type":"Bomberør/romerlys","price":79,"deal":"","deal3for2":false,"nem":51.2,"skud":1,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/flighty-giga-single-shot-3-pak","g_pr_kr":0.6481,"skud_pr_kr":0.0127,"sek_pr_kr":null,"storeRank":54,"storeRankOf":59},{"id":"p121","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Flighty Maxi single shot 4-pak","type":"Bomberør/romerlys","price":79,"deal":"","deal3for2":false,"nem":48,"skud":1,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/flighty-maxi-single-shot-4-pak","g_pr_kr":0.6076,"skud_pr_kr":0.0127,"sek_pr_kr":null,"storeRank":55,"storeRankOf":59},{"id":"p122","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Flighty Mini single shot 10-pak","type":"Bomberør/romerlys","price":79,"deal":"","deal3for2":false,"nem":60,"skud":1,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/flighty-mini-single-shot-10-pak","g_pr_kr":0.7595,"skud_pr_kr":0.0127,"sek_pr_kr":null,"storeRank":52,"storeRankOf":59},{"id":"p123","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Forårssortiment","type":"Batteri","price":479,"deal":"","deal3for2":false,"nem":445,"skud":26,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/foraarssortiment","g_pr_kr":0.929,"skud_pr_kr":0.0543,"sek_pr_kr":null,"storeRank":46,"storeRankOf":59},{"id":"p124","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Galaxy Burst sortiment 12 dele","type":"Bomberør/romerlys","price":289,"deal":"","deal3for2":false,"nem":382,"skud":5,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/galaxy-burst-sortiment-12-dele","g_pr_kr":1.3218,"skud_pr_kr":0.0173,"sek_pr_kr":null,"storeRank":30,"storeRankOf":59},{"id":"p125","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Hadrian Compound Sortiment","type":"Sortiment","price":1599,"deal":"","deal3for2":false,"nem":3198.5,"skud":96,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/hadrian-compound-sortiment","g_pr_kr":2.0003,"skud_pr_kr":0.06,"sek_pr_kr":null,"storeRank":5,"storeRankOf":59},{"id":"p126","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Heksehyl 50 stk.","type":"Knald & hyl","price":49,"deal":"","deal3for2":false,"nem":50,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/heksehyl-50-stk","g_pr_kr":1.0204,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":44,"storeRankOf":59},{"id":"p127","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Himmelbjerget raket 10 stk.","type":"Raket","price":169,"deal":"","deal3for2":false,"nem":230,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/himmelbjerget-raket-10-stk","g_pr_kr":1.3609,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":27,"storeRankOf":59},{"id":"p128","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Hypnotic II – Compound batteri 71 skud","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":958.5,"skud":71,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/hypnotic-ii-compound-batteri-71-skud","g_pr_kr":2.4023,"skud_pr_kr":0.1779,"sek_pr_kr":null,"storeRank":1,"storeRankOf":59},{"id":"p129","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Jernhatten fontæne 400 skud","type":"Fontæne","price":269,"deal":"","deal3for2":false,"nem":398,"skud":400,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/jernhatten-fontaene-400-skud","g_pr_kr":1.4796,"skud_pr_kr":1.487,"sek_pr_kr":null,"storeRank":18,"storeRankOf":59},{"id":"p130","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Marseille – 36 skuds batteri","type":"Batteri","price":299,"deal":"","deal3for2":false,"nem":436.2,"skud":36,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/marseille-36-skuds-batteri","g_pr_kr":1.4589,"skud_pr_kr":0.1204,"sek_pr_kr":null,"storeRank":20,"storeRankOf":59},{"id":"p131","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Maxi sortiment 318 dele","type":"Sortiment","price":229,"deal":"","deal3for2":false,"nem":213.6,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/maxi-sortiment-318-dele","g_pr_kr":0.9328,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":45,"storeRankOf":59},{"id":"p132","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Metallic batteri 61 skud","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":354.7,"skud":61,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/metallic-batteri-61-skud","g_pr_kr":1.7824,"skud_pr_kr":0.3065,"sek_pr_kr":null,"storeRank":10,"storeRankOf":59},{"id":"p133","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Meteor Shower compund 61 skud","type":"Batteri","price":699,"deal":"","deal3for2":false,"nem":961,"skud":61,"sek":29,"kaliber":30,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/meteor-shower-compund-61-skud","g_pr_kr":1.3748,"skud_pr_kr":0.0873,"sek_pr_kr":0.0415,"storeRank":25,"storeRankOf":59},{"id":"p134","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Midsommer batteri","type":"Batteri","price":269,"deal":"","deal3for2":false,"nem":361,"skud":63,"sek":null,"kaliber":15,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/midsommer-batteri","g_pr_kr":1.342,"skud_pr_kr":0.2342,"sek_pr_kr":null,"storeRank":28,"storeRankOf":59},{"id":"p135","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Milky Way batterisortiment 9 dele","type":"Batteri","price":1199,"deal":"","deal3for2":false,"nem":1506.2,"skud":159,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/milky-way-batterisortiment-9-dele","g_pr_kr":1.2562,"skud_pr_kr":0.1326,"sek_pr_kr":null,"storeRank":31,"storeRankOf":59},{"id":"p136","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Monster sortiment 425 dele","type":"Sortiment","price":599,"deal":"","deal3for2":false,"nem":797.3,"skud":null,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/monster-sortiment-425-dele","g_pr_kr":1.3311,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":29,"storeRankOf":59},{"id":"p137","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Multi sortiment 107 dele","type":"Sortiment","price":169,"deal":"","deal3for2":false,"nem":113.5,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/multi-sortiment-107-dele","g_pr_kr":0.6716,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":53,"storeRankOf":59},{"id":"p138","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Nebula compound 72 skud","type":"Batteri","price":699,"deal":"","deal3for2":false,"nem":954,"skud":72,"sek":39,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/nebula-compound-72-skud","g_pr_kr":1.3648,"skud_pr_kr":0.103,"sek_pr_kr":0.0558,"storeRank":26,"storeRankOf":59},{"id":"p139","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Nonnebakken Fontæne","type":"Fontæne","price":99,"deal":"","deal3for2":false,"nem":120,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/nonnebakken-fontaene","g_pr_kr":1.2121,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":37,"storeRankOf":59},{"id":"p140","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Nordlys kl. 24 Sortiment","type":"Sortiment","price":899,"deal":"","deal3for2":false,"nem":1387.7,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/nordlys-kl-24-sortiment","g_pr_kr":1.5436,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":17,"storeRankOf":59},{"id":"p141","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Nyhavn batteri 48 skud","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":496.1,"skud":48,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/nyhavn-batteri-48-skud","g_pr_kr":1.2434,"skud_pr_kr":0.1203,"sek_pr_kr":null,"storeRank":34,"storeRankOf":59},{"id":"p142","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Operaen comound 104 skud","type":"Batteri","price":549,"deal":"","deal3for2":false,"nem":988,"skud":104,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/operaen-comound-104-skud","g_pr_kr":1.7996,"skud_pr_kr":0.1894,"sek_pr_kr":null,"storeRank":9,"storeRankOf":59},{"id":"p143","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Panic 4\" kugleraket","type":"Raket","price":119,"deal":"","deal3for2":false,"nem":71.8,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/panic-4-kugleraket","g_pr_kr":0.6034,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":56,"storeRankOf":59},{"id":"p144","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Paris – Compound batteri 144 skud","type":"Batteri","price":899,"deal":"","deal3for2":false,"nem":1721.7,"skud":144,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/paris-compound-batteri-144-skud","g_pr_kr":1.9151,"skud_pr_kr":0.1602,"sek_pr_kr":null,"storeRank":7,"storeRankOf":59},{"id":"p145","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Red Power batteri 49 skud","type":"Batteri","price":229,"deal":"","deal3for2":false,"nem":362.5,"skud":49,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/red-power-batteri-49-skud","g_pr_kr":1.583,"skud_pr_kr":0.214,"sek_pr_kr":null,"storeRank":14,"storeRankOf":59},{"id":"p146","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Romantic symfoni bomberør","type":"Bomberør/romerlys","price":149,"deal":"","deal3for2":false,"nem":210,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/romantic-symfoni-bomberoer","g_pr_kr":1.4094,"skud_pr_kr":0.0336,"sek_pr_kr":null,"storeRank":22,"storeRankOf":59},{"id":"p147","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Romulus batteri 31 skud","type":"Batteri","price":299,"deal":"","deal3for2":false,"nem":365.8,"skud":31,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/romulus-batteri-31-skud","g_pr_kr":1.2234,"skud_pr_kr":0.1037,"sek_pr_kr":null,"storeRank":35,"storeRankOf":59},{"id":"p148","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Rundetårn bomberør 3 stk.","type":"Bomberør/romerlys","price":149,"deal":"","deal3for2":false,"nem":136.5,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/rundetaarn-bomberoer-3-stk","g_pr_kr":0.9161,"skud_pr_kr":0.0336,"sek_pr_kr":null,"storeRank":47,"storeRankOf":59},{"id":"p149","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Shooting Stars 32 skud","type":"Batteri","price":119,"deal":"","deal3for2":false,"nem":131.2,"skud":32,"sek":28,"kaliber":16,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/shooting-stars-32-skud","g_pr_kr":1.1025,"skud_pr_kr":0.2689,"sek_pr_kr":0.2353,"storeRank":40,"storeRankOf":59},{"id":"p150","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Sommer batterisortiment","type":"Batteri","price":599,"deal":"","deal3for2":false,"nem":537.5,"skud":10,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/sommer-batterisortiment","g_pr_kr":0.8973,"skud_pr_kr":0.0167,"sek_pr_kr":null,"storeRank":48,"storeRankOf":59},{"id":"p151","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Spaceships sortiment 16 dele","type":"Sortiment","price":399,"deal":"","deal3for2":false,"nem":338.6,"skud":15,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/spaceships-sortiment-16-dele","g_pr_kr":0.8486,"skud_pr_kr":0.0376,"sek_pr_kr":null,"storeRank":49,"storeRankOf":59},{"id":"p152","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Star cluster 64 skud","type":"Batteri","price":359,"deal":"","deal3for2":false,"nem":281.4,"skud":64,"sek":null,"kaliber":16,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/star-cluster-64-skud","g_pr_kr":0.7838,"skud_pr_kr":0.1783,"sek_pr_kr":null,"storeRank":51,"storeRankOf":59},{"id":"p153","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Strasbourg 70 skud","type":"Batteri","price":169,"deal":"","deal3for2":false,"nem":178.5,"skud":70,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/strasbourg-70-skud","g_pr_kr":1.0562,"skud_pr_kr":0.4142,"sek_pr_kr":null,"storeRank":43,"storeRankOf":59},{"id":"p154","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Super nova Compound 100 skud","type":"Batteri","price":549,"deal":"","deal3for2":false,"nem":800,"skud":100,"sek":60,"kaliber":20,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/super-nova-compound-100-skud","g_pr_kr":1.4572,"skud_pr_kr":0.1821,"sek_pr_kr":0.1093,"storeRank":21,"storeRankOf":59},{"id":"p155","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Tempranillo Sortiment","type":"Sortiment","price":399,"deal":"","deal3for2":false,"nem":6,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/tempranillo-sortiment","g_pr_kr":0.015,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":58,"storeRankOf":59},{"id":"p156","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Tornado batteri 144 skud","type":"Batteri","price":1199,"deal":"","deal3for2":false,"nem":1890,"skud":144,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.harald-nyborg.dk/tornado-batteri-144-skud","g_pr_kr":1.5763,"skud_pr_kr":0.1201,"sek_pr_kr":null,"storeRank":16,"storeRankOf":59},{"id":"p157","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Trajan Compound Sortiment","type":"Sortiment","price":999,"deal":"","deal3for2":false,"nem":1465.5,"skud":70,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/trajan-compound-sortiment","g_pr_kr":1.467,"skud_pr_kr":0.0701,"sek_pr_kr":null,"storeRank":19,"storeRankOf":59},{"id":"p158","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Vestkysten Compound Sortiment","type":"Sortiment","price":699,"deal":"","deal3for2":false,"nem":765.9,"skud":36,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/vestkysten-compound-sortiment","g_pr_kr":1.0957,"skud_pr_kr":0.0515,"sek_pr_kr":null,"storeRank":41,"storeRankOf":59},{"id":"p159","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Wildfire Sortiment","type":"Sortiment","price":799,"deal":"","deal3for2":false,"nem":3,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/wildfire-sortiment","g_pr_kr":0.0038,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":59,"storeRankOf":59},{"id":"p160","host":"harald-nyborg.dk","store":"Harald Nyborg","name":"Yellow Power batteri 20 skud","type":"Batteri","price":99,"deal":"","deal3for2":false,"nem":136.2,"skud":20,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.harald-nyborg.dk/yellow-power-batteri-20-skud","g_pr_kr":1.3758,"skud_pr_kr":0.202,"sek_pr_kr":null,"storeRank":24,"storeRankOf":59},{"id":"p161","host":"hcfarver.dk","store":"HC Farver","name":"Corium raketsortiment - 7 flotte raketter - Nr. 313","type":"Sortiment","price":199,"deal":"","deal3for2":false,"nem":240,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.hcfarver.dk/corium-raketsortiment-7-flotte-raketter-nr.-313-313/","g_pr_kr":1.206,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":1,"storeRankOf":2},{"id":"p162","host":"hcfarver.dk","store":"HC Farver","name":"First Class cylinder raketter - 3 stk (Maxloaded) - Nr. 161","type":"Raket","price":139,"deal":"","deal3for2":false,"nem":3,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.hcfarver.dk/first-class-cylinder-raketter-3-stk-maxloaded-nr.-161-161/","g_pr_kr":0.0216,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":2,"storeRankOf":2},{"id":"p163","host":"jemogfix.dk","store":"Jem & Fix","name":"Aircraft batteri - 40 skud","type":"Batteri","price":78,"deal":"","deal3for2":false,"nem":140,"skud":40,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/aircraft-batteri-40-skud/1153/9075495/","g_pr_kr":1.7949,"skud_pr_kr":0.5128,"sek_pr_kr":null,"storeRank":6,"storeRankOf":15},{"id":"p164","host":"jemogfix.dk","store":"Jem & Fix","name":"Airport sortiment - 10 dele","type":"Sortiment","price":598,"deal":"","deal3for2":false,"nem":870.1,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/airport-sortiment-10-dele/1153/9068085/","g_pr_kr":1.455,"skud_pr_kr":0.0084,"sek_pr_kr":null,"storeRank":10,"storeRankOf":15},{"id":"p165","host":"jemogfix.dk","store":"Jem & Fix","name":"Black Magic Flash batteri 49 skud","type":"Batteri","price":148,"deal":"","deal3for2":false,"nem":343,"skud":49,"sek":36,"kaliber":25,"kalSrc":"felt","url":"https://www.jemogfix.dk/black-magic-flash-batteri-49-skud/1153/9084429/","g_pr_kr":2.3176,"skud_pr_kr":0.3311,"sek_pr_kr":0.2432,"storeRank":3,"storeRankOf":15},{"id":"p166","host":"jemogfix.dk","store":"Jem & Fix","name":"Black Magic Magic Spectrum batteri 40 skud","type":"Batteri","price":298,"deal":"","deal3for2":false,"nem":495,"skud":40,"sek":50,"kaliber":25,"kalSrc":"felt","url":"https://www.jemogfix.dk/black-magic-magic-spectrum-batteri-40-skud/1153/9084430/","g_pr_kr":1.6611,"skud_pr_kr":0.1342,"sek_pr_kr":0.1678,"storeRank":7,"storeRankOf":15},{"id":"p167","host":"jemogfix.dk","store":"Jem & Fix","name":"Black Magic Magic Wonder 36 skud","type":"Batteri","price":248,"deal":"","deal3for2":false,"nem":407.7,"skud":36,"sek":40,"kaliber":26,"kalSrc":"felt","url":"https://www.jemogfix.dk/black-magic-magic-wonder-36-skud/1153/9084431/","g_pr_kr":1.644,"skud_pr_kr":0.1452,"sek_pr_kr":0.1613,"storeRank":8,"storeRankOf":15},{"id":"p168","host":"jemogfix.dk","store":"Jem & Fix","name":"Booster Compound batteri - 98 skud","type":"Batteri","price":398,"deal":"","deal3for2":false,"nem":977.9,"skud":98,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/booster-compound-batteri-98-skud/1153/9075497/","g_pr_kr":2.457,"skud_pr_kr":0.2462,"sek_pr_kr":null,"storeRank":2,"storeRankOf":15},{"id":"p169","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic bomberør - 4 stk.","type":"Bomberør/romerlys","price":48,"deal":"","deal3for2":false,"nem":140,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-bomberoer-4-stk/1153/9068093/","g_pr_kr":2.9167,"skud_pr_kr":0.1042,"sek_pr_kr":null,"storeRank":1,"storeRankOf":15},{"id":"p170","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic Burn sortiment - 18 dele","type":"Sortiment","price":198,"deal":"","deal3for2":false,"nem":185.2,"skud":10,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-burn-sortiment-18-dele/1153/9076262/","g_pr_kr":0.9354,"skud_pr_kr":0.0505,"sek_pr_kr":null,"storeRank":14,"storeRankOf":15},{"id":"p171","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic Dragon raketsortiment - 5 stk.","type":"Sortiment","price":158,"deal":"","deal3for2":false,"nem":145,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-dragon-raketsortiment-5-stk/1153/9068078/","g_pr_kr":0.9177,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":15,"storeRankOf":15},{"id":"p172","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic Fire batteri - 25 skud","type":"Batteri","price":68,"deal":"","deal3for2":false,"nem":152.9,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-fire-batteri-25-skud/1153/9063622/","g_pr_kr":2.2485,"skud_pr_kr":0.3676,"sek_pr_kr":null,"storeRank":4,"storeRankOf":15},{"id":"p173","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic Stardust compoundbatteri - 150 skud","type":"Batteri","price":698,"deal":"","deal3for2":false,"nem":1330,"skud":150,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-stardust-compoundbatteri-150-skud/1153/9068094/","g_pr_kr":1.9054,"skud_pr_kr":0.2149,"sek_pr_kr":null,"storeRank":5,"storeRankOf":15},{"id":"p174","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic Stars sortiment - 8 dele","type":"Sortiment","price":398,"deal":"","deal3for2":false,"nem":514.3,"skud":12,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-stars-sortiment-8-dele/1153/9068082/","g_pr_kr":1.2922,"skud_pr_kr":0.0302,"sek_pr_kr":null,"storeRank":12,"storeRankOf":15},{"id":"p175","host":"jemogfix.dk","store":"Jem & Fix","name":"Magic Storm batteri - 134 skud","type":"Batteri","price":348,"deal":"","deal3for2":false,"nem":500,"skud":134,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/magic-storm-batteri-134-skud/1153/9075496/","g_pr_kr":1.4368,"skud_pr_kr":0.3851,"sek_pr_kr":null,"storeRank":11,"storeRankOf":15},{"id":"p176","host":"jemogfix.dk","store":"Jem & Fix","name":"Pilot batteri 25 skud","type":"Batteri","price":298,"deal":"","deal3for2":false,"nem":471,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/pilot-batteri-25-skud/1153/9084432/","g_pr_kr":1.5805,"skud_pr_kr":0.0839,"sek_pr_kr":null,"storeRank":9,"storeRankOf":15},{"id":"p177","host":"jemogfix.dk","store":"Jem & Fix","name":"Stars Junior sortiment","type":"Sortiment","price":138,"deal":"","deal3for2":false,"nem":137.4,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.jemogfix.dk/stars-junior-sortiment/1153/9084428/","g_pr_kr":0.9957,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":13,"storeRankOf":15},{"id":"p178","host":"krudtborgen.dk","store":"Krudtborgen","name":"BATTERIER","type":"Batteri","price":89,"deal":"2 for 199 kr","deal3for2":false,"nem":162,"skud":25,"sek":20,"kaliber":20,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/batterier/","g_pr_kr":1.8202,"skud_pr_kr":0.2809,"sek_pr_kr":0.2247,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p179","host":"krudtborgen.dk","store":"Krudtborgen","name":"JUNIOR","type":"Junior","price":36,"deal":"2 for 179 kr","deal3for2":false,"nem":135,"skud":25,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/junior-sortiment/","g_pr_kr":3.75,"skud_pr_kr":0.6944,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p180","host":"krudtborgen.dk","store":"Krudtborgen","name":"COMPOUND","type":"Batteri","price":42,"deal":"","deal3for2":false,"nem":2,"skud":72,"sek":50,"kaliber":30,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/kombinationsbatterier/","g_pr_kr":0.0476,"skud_pr_kr":1.7143,"sek_pr_kr":1.1905,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p181","host":"krudtborgen.dk","store":"Krudtborgen","name":"RAKETTER","type":"Raket","price":20,"deal":"2 for 399 kr","deal3for2":false,"nem":60,"skud":null,"sek":null,"kaliber":63,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/raketter/","g_pr_kr":3,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p182","host":"krudtborgen.dk","store":"Krudtborgen","name":"RØR & FONTÆNER","type":"Fontæne","price":18,"deal":"2 for 179 kr","deal3for2":false,"nem":33,"skud":5,"sek":null,"kaliber":30,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/roer-fontaener/","g_pr_kr":1.8333,"skud_pr_kr":0.2778,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p183","host":"krudtborgen.dk","store":"Krudtborgen","name":"SIKKERHED & TILBEHØR","type":"Andet","price":25,"deal":"","deal3for2":false,"nem":null,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.krudtborgen.dk/vare-kategori/sikkerhed-tilbehoer/","g_pr_kr":null,"skud_pr_kr":1,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p184","host":"krudtborgen.dk","store":"Krudtborgen","name":"SORTIMENTER","type":"Sortiment","price":32,"deal":"2 for 399 kr","deal3for2":false,"nem":135,"skud":25,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/sortimenter/","g_pr_kr":4.2188,"skud_pr_kr":0.7813,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p185","host":"krudtborgen.dk","store":"Krudtborgen","name":"TILBUD","type":"Andet","price":49,"deal":"2 for 199 kr","deal3for2":false,"nem":162,"skud":25,"sek":20,"kaliber":20,"kalSrc":"felt","url":"https://www.krudtborgen.dk/vare-kategori/tilbud/","g_pr_kr":3.3061,"skud_pr_kr":0.5102,"sek_pr_kr":0.4082,"storeRank":null,"storeRankOf":null,"category":true,"note":"Kategoriside hos Krudtborgen, ikke ét bestemt produkt. Bruges ikke i Budget-hjælperen."},{"id":"p186","host":"thansen.dk","store":"thansen","name":"Aalborg Nytårsbatteri, Compound, 200 sk.","type":"Batteri","price":1499,"deal":"","deal3for2":false,"nem":null,"skud":200,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/aalborg-nytaarsbatteri-compound-200-sk/-233243046","g_pr_kr":null,"skud_pr_kr":0.1334,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p187","host":"thansen.dk","store":"thansen","name":"Batteri samkøb Desert + Desert","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":900,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/batteri-samkob-desert--desert/-233876555","g_pr_kr":2.2556,"skud_pr_kr":0.0627,"sek_pr_kr":null,"storeRank":1,"storeRankOf":42},{"id":"p188","host":"thansen.dk","store":"thansen","name":"Batteri samkøb Moonlight + Moonlight","type":"Batteri","price":199,"deal":"","deal3for2":false,"nem":334.2,"skud":49,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/batteri-samkob-moonlight--moonlight/-243235151","g_pr_kr":1.6794,"skud_pr_kr":0.2462,"sek_pr_kr":null,"storeRank":9,"storeRankOf":42},{"id":"p189","host":"thansen.dk","store":"thansen","name":"Cumulus/Aurora, battery, 25 shot, Ø30","type":"Andet","price":449,"deal":"","deal3for2":false,"nem":475.5,"skud":25,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/cumulus/aurora-battery-25-shot-o30/-234032820","g_pr_kr":1.059,"skud_pr_kr":0.0557,"sek_pr_kr":null,"storeRank":29,"storeRankOf":42},{"id":"p190","host":"thansen.dk","store":"thansen","name":"Fantastisk batterisortiment 3 dele","type":"Sortiment","price":699,"deal":"","deal3for2":false,"nem":1099.5,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/fantastisk-batterisortiment-3-dele/-234032828","g_pr_kr":1.573,"skud_pr_kr":0.0358,"sek_pr_kr":null,"storeRank":11,"storeRankOf":42},{"id":"p191","host":"thansen.dk","store":"thansen","name":"Halvmåne, Compound, 194 skud, Ø20","type":"Batteri","price":1299,"deal":"","deal3for2":false,"nem":1205,"skud":194,"sek":null,"kaliber":20,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/halvmaane-compound-194-skud-o20/-236427621","g_pr_kr":0.9276,"skud_pr_kr":0.1493,"sek_pr_kr":null,"storeRank":32,"storeRankOf":42},{"id":"p192","host":"thansen.dk","store":"thansen","name":"Havgus/Mandrill, battery, 30 shot, Ø20","type":"Andet","price":149,"deal":"","deal3for2":false,"nem":215,"skud":30,"sek":null,"kaliber":20,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/havgus/mandrill-battery-30-shot-o20/-233677712","g_pr_kr":1.443,"skud_pr_kr":0.2013,"sek_pr_kr":null,"storeRank":15,"storeRankOf":42},{"id":"p193","host":"thansen.dk","store":"thansen","name":"Horizon, battery assortment, 3 pcs.","type":"Andet","price":599,"deal":"","deal3for2":false,"nem":1068,"skud":30,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/horizon-battery-assortment-3-pcs/-233677689","g_pr_kr":1.783,"skud_pr_kr":0.0501,"sek_pr_kr":null,"storeRank":7,"storeRankOf":42},{"id":"p194","host":"thansen.dk","store":"thansen","name":"Isbjerg/Iceberg battery, 30 shot, Ø25","type":"Andet","price":249,"deal":"","deal3for2":false,"nem":366,"skud":30,"sek":null,"kaliber":25,"kalSrc":"felt","url":"https://www.thansen.dk/fyrvaerkeri/batterier/isbjerg/iceberg-battery-30-shot-o25/-234032821","g_pr_kr":1.4699,"skud_pr_kr":0.1205,"sek_pr_kr":null,"storeRank":14,"storeRankOf":42},{"id":"p195","host":"thansen.dk","store":"thansen","name":"Jordskælv/Earthquake, battery, 24 shot","type":"Andet","price":99.95,"deal":"","deal3for2":false,"nem":139.2,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/jordskaelv/earthquake-battery-24-shot/-526604069","g_pr_kr":1.3927,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":17,"storeRankOf":42},{"id":"p196","host":"thansen.dk","store":"thansen","name":"Konge batterisortiment 3 dele","type":"Sortiment","price":499,"deal":"","deal3for2":false,"nem":817.9,"skud":16,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/konge-batterisortiment-3-dele/-234032836","g_pr_kr":1.6391,"skud_pr_kr":0.0321,"sek_pr_kr":null,"storeRank":10,"storeRankOf":42},{"id":"p197","host":"thansen.dk","store":"thansen","name":"Kontinentet/Earth, battery Ass. 3 pcs.","type":"Andet","price":349,"deal":"","deal3for2":false,"nem":653.2,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/batterier/kontinentet/earth-battery-ass-3-pcs/-243232219","g_pr_kr":1.8716,"skud_pr_kr":0.0716,"sek_pr_kr":null,"storeRank":6,"storeRankOf":42},{"id":"p198","host":"thansen.dk","store":"thansen","name":"Krystal/Flood, battery, 25 shot, Ø20","type":"Andet","price":99.95,"deal":"","deal3for2":false,"nem":200,"skud":25,"sek":null,"kaliber":20,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/krystal/flood-battery-25-shot-o20/-245649477","g_pr_kr":2.001,"skud_pr_kr":0.2501,"sek_pr_kr":null,"storeRank":4,"storeRankOf":42},{"id":"p199","host":"thansen.dk","store":"thansen","name":"Måneskin/Moonlight battery, 49 shot, Ø14","type":"Andet","price":198,"deal":"","deal3for2":false,"nem":167.1,"skud":49,"sek":null,"kaliber":14,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/maaneskin/moonlight-battery-49-shot-o14/-303874668","g_pr_kr":0.8439,"skud_pr_kr":0.2475,"sek_pr_kr":null,"storeRank":36,"storeRankOf":42},{"id":"p200","host":"thansen.dk","store":"thansen","name":"Orkan/Hurricane, battery, 16 shot, Ø29","type":"Andet","price":149,"deal":"","deal3for2":false,"nem":288,"skud":16,"sek":null,"kaliber":29,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/orkan/hurricane-battery-16-shot-o29/-731239994","g_pr_kr":1.9329,"skud_pr_kr":0.1074,"sek_pr_kr":null,"storeRank":5,"storeRankOf":42},{"id":"p201","host":"thansen.dk","store":"thansen","name":"Ørken/Desert, battery, 25 shot, Ø30","type":"Andet","price":398,"deal":"","deal3for2":false,"nem":450,"skud":25,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/orken/desert-battery-25-shot-o30/-731237688","g_pr_kr":1.1307,"skud_pr_kr":0.0628,"sek_pr_kr":null,"storeRank":26,"storeRankOf":42},{"id":"p202","host":"thansen.dk","store":"thansen","name":"Overload, Compound, 60 shot, Ø25","type":"Batteri","price":599,"deal":"","deal3for2":false,"nem":853.1,"skud":null,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/overload-compound-60-shot-o25/-233366080","g_pr_kr":1.4242,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":16,"storeRankOf":42},{"id":"p203","host":"thansen.dk","store":"thansen","name":"Røgsky/Rainbow, battery, 100 shot, Ø8","type":"Andet","price":59.95,"deal":"","deal3for2":false,"nem":58,"skud":100,"sek":null,"kaliber":8,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/rogsky/rainbow-battery-100-shot-o8/-234032815","g_pr_kr":0.9675,"skud_pr_kr":1.6681,"sek_pr_kr":null,"storeRank":31,"storeRankOf":42},{"id":"p204","host":"thansen.dk","store":"thansen","name":"Savanne/Savannah battery, 30 shot, Ø20","type":"Andet","price":149,"deal":"","deal3for2":false,"nem":258,"skud":30,"sek":null,"kaliber":20,"kalSrc":"felt","url":"https://www.thansen.dk/fyrvaerkeri/batterier/savanne/savannah-battery-30-shot-o20/-234032822","g_pr_kr":1.7315,"skud_pr_kr":0.2013,"sek_pr_kr":null,"storeRank":8,"storeRankOf":42},{"id":"p205","host":"thansen.dk","store":"thansen","name":"Sirius, Compound, 120 shot, Ø18","type":"Batteri","price":499,"deal":"","deal3for2":false,"nem":660,"skud":120,"sek":null,"kaliber":18,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/sirius-compound-120-shot-o18/-233365884","g_pr_kr":1.3226,"skud_pr_kr":0.2405,"sek_pr_kr":null,"storeRank":18,"storeRankOf":42},{"id":"p206","host":"thansen.dk","store":"thansen","name":"Skypumpe/Twister, battery, 16 shot, Ø25","type":"Andet","price":99.95,"deal":"","deal3for2":false,"nem":203.2,"skud":16,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/skypumpe/twister-battery-16-shot-o25/-526604068","g_pr_kr":2.033,"skud_pr_kr":0.1601,"sek_pr_kr":null,"storeRank":2,"storeRankOf":42},{"id":"p207","host":"thansen.dk","store":"thansen","name":"Supernova, compound, 77 shot, Ø25/30","type":"Batteri","price":799,"deal":"","deal3for2":false,"nem":950.1,"skud":77,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/supernova-compound-77-shot-o25/30/-233677696","g_pr_kr":1.1891,"skud_pr_kr":0.0964,"sek_pr_kr":null,"storeRank":23,"storeRankOf":42},{"id":"p208","host":"thansen.dk","store":"thansen","name":"Triplex, Batteri, 36 skud, Ø25, Bazooka","type":"Batteri","price":399,"deal":"","deal3for2":false,"nem":null,"skud":36,"sek":null,"kaliber":25,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/batterier/triplex-batteri-36-skud-o25-bazooka/-233243993","g_pr_kr":null,"skud_pr_kr":0.0902,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null},{"id":"p209","host":"thansen.dk","store":"thansen","name":"Fatamorgana/Crash, Bombtube, 5 shot, Ø20","type":"Andet","price":19.95,"deal":"","deal3for2":false,"nem":30,"skud":5,"sek":null,"kaliber":20,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/bomberor/fatamorgana/crash-bombtube-5-shot-o20/-526566048","g_pr_kr":1.5038,"skud_pr_kr":0.2506,"sek_pr_kr":null,"storeRank":13,"storeRankOf":42},{"id":"p210","host":"thansen.dk","store":"thansen","name":"Fatamorgana/Crash, Bombtube, 5 skud,6stk","type":"Batteri","price":89.95,"deal":"","deal3for2":false,"nem":180,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/bomberor/fatamorgana/crash-bombtube-5-skud6stk/-526566043","g_pr_kr":2.0011,"skud_pr_kr":0.0556,"sek_pr_kr":null,"storeRank":3,"storeRankOf":42},{"id":"p211","host":"thansen.dk","store":"thansen","name":"Plasma/Smash, bombtube, 5 shot, Ø30","type":"Andet","price":59.95,"deal":"","deal3for2":false,"nem":50,"skud":5,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/bomberor/plasma/smash-bombtube-5-shot-o30/-233860276","g_pr_kr":0.834,"skud_pr_kr":0.0834,"sek_pr_kr":null,"storeRank":38,"storeRankOf":42},{"id":"p212","host":"thansen.dk","store":"thansen","name":"Smash, bomberør, 5 skud, Ø30, 2 stk.","type":"Batteri","price":89.95,"deal":"","deal3for2":false,"nem":100,"skud":5,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/bomberor/smash-bomberor-5-skud-o30-2-stk/-236427624","g_pr_kr":1.1117,"skud_pr_kr":0.0556,"sek_pr_kr":null,"storeRank":27,"storeRankOf":42},{"id":"p213","host":"thansen.dk","store":"thansen","name":"Thundershot/Boom, shottubes, Ø20, 5 pcs","type":"Andet","price":39.95,"deal":"","deal3for2":false,"nem":34.5,"skud":null,"sek":null,"kaliber":20,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/bomberor/thundershot/boom-shottubes-o20-5-pcs-/-322787466","g_pr_kr":0.8636,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":35,"storeRankOf":42},{"id":"p214","host":"thansen.dk","store":"thansen","name":"Thundershot/Kaboom, shottubes, Ø30, 4pcs","type":"Andet","price":59.95,"deal":"","deal3for2":false,"nem":76,"skud":null,"sek":null,"kaliber":30,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/bomberor/thundershot/kaboom-shottubes-o30-4pcs/-322787465","g_pr_kr":1.2677,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":19,"storeRankOf":42},{"id":"p215","host":"thansen.dk","store":"thansen","name":"Fontæne/Old Faitfull Foutain Ass. 6 pcs.","type":"Fontæne","price":499,"deal":"","deal3for2":false,"nem":569,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/fontaener/fontaene/old-faitfull-foutain-ass-6-pcs/-234032817","g_pr_kr":1.1403,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":25,"storeRankOf":42},{"id":"p216","host":"thansen.dk","store":"thansen","name":"Heksehyl/Squeeks, Fountain Ass. 54 pcs.","type":"Knald & hyl","price":59.95,"deal":"","deal3for2":false,"nem":69,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/junior/heksehyl/squeeks-fountain-ass-54-pcs/-245649455","g_pr_kr":1.151,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":24,"storeRankOf":42},{"id":"p217","host":"thansen.dk","store":"thansen","name":"Ækvator/Eagles Nest, Rocket Ass., 6 pcs.","type":"Andet","price":79.95,"deal":"","deal3for2":false,"nem":72,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/aekvator/eagles-nest-rocket-ass-6-pcs/-526571479","g_pr_kr":0.9006,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":33,"storeRankOf":42},{"id":"p218","host":"thansen.dk","store":"thansen","name":"Havet/Hunters, rocket assortment, 7 pcs.","type":"Andet","price":129,"deal":"","deal3for2":false,"nem":113.2,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/havet/hunters-rocket-assortment-7-pcs/-526566049","g_pr_kr":0.8775,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":34,"storeRankOf":42},{"id":"p219","host":"thansen.dk","store":"thansen","name":"Mælkevejen/Milkyway Rocketass. 3 pcs.","type":"Andet","price":129,"deal":"","deal3for2":false,"nem":69,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/maelkevejen/milkyway-rocketass-3-pcs/-524077638","g_pr_kr":0.5349,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":40,"storeRankOf":42},{"id":"p220","host":"thansen.dk","store":"thansen","name":"Ozon, Kugleraket, 4\"","type":"Raket","price":149,"deal":"","deal3for2":false,"nem":70,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/ozon-kugleraket-4/-322830361","g_pr_kr":0.4698,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":41,"storeRankOf":42},{"id":"p221","host":"thansen.dk","store":"thansen","name":"Snefnug/Falcon rocket Ø63","type":"Andet","price":129,"deal":"","deal3for2":false,"nem":70.8,"skud":null,"sek":null,"kaliber":63,"kalSrc":"navn","url":"https://www.thansen.dk/fyrvaerkeri/raketter/snefnug/falcon-rocket-o63/-233876549","g_pr_kr":0.5488,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":39,"storeRankOf":42},{"id":"p222","host":"thansen.dk","store":"thansen","name":"Stjerneregn/Zodiac Rocket Ass. 10 pcs.","type":"Andet","price":199,"deal":"","deal3for2":false,"nem":249,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/stjerneregn/zodiac-rocket-ass-10-pcs/-238089135","g_pr_kr":1.2513,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":20,"storeRankOf":42},{"id":"p223","host":"thansen.dk","store":"thansen","name":"Stort Raketsortiment 23 stk.","type":"Sortiment","price":349,"deal":"","deal3for2":false,"nem":434.2,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/stort-raketsortiment-23-stk/-233876551","g_pr_kr":1.2441,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":21,"storeRankOf":42},{"id":"p224","host":"thansen.dk","store":"thansen","name":"Tidevand/Tide 2\" Ballrocket","type":"Andet","price":99.95,"deal":"","deal3for2":false,"nem":45.4,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/raketter/tidevand/tide-2-ballrocket/-238089134","g_pr_kr":0.4542,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":42,"storeRankOf":42},{"id":"p225","host":"thansen.dk","store":"thansen","name":"Aalborg Nytårsbatteri, Compound, 200 sk.","type":"Batteri","price":1499,"deal":"","deal3for2":false,"nem":null,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/salgssteder","g_pr_kr":null,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":null,"storeRankOf":null,"note":"Linket i prisarket peger på butikkens side med salgssteder, ikke på produktet."},{"id":"p226","host":"thansen.dk","store":"thansen","name":"Familie/Boomerang mix, Assort. 60 pcs.","type":"Sortiment","price":249,"deal":"","deal3for2":false,"nem":299.7,"skud":8,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/sortimenter/familie/boomerang-mix-assort-60-pcs/-234032816","g_pr_kr":1.2036,"skud_pr_kr":0.0321,"sek_pr_kr":null,"storeRank":22,"storeRankOf":42},{"id":"p227","host":"thansen.dk","store":"thansen","name":"Junior Sortiment/Magic Mix, 50 dele","type":"Sortiment","price":99.95,"deal":"","deal3for2":false,"nem":109.7,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/sortimenter/junior-sortiment/magic-mix-50-dele/-233876537","g_pr_kr":1.0975,"skud_pr_kr":0.05,"sek_pr_kr":null,"storeRank":28,"storeRankOf":42},{"id":"p228","host":"thansen.dk","store":"thansen","name":"Junior/Harlequinn Assortment, 200 pcs","type":"Junior","price":299,"deal":"","deal3for2":false,"nem":452,"skud":25,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/sortimenter/junior/harlequinn-assortment-200-pcs/-233860280","g_pr_kr":1.5117,"skud_pr_kr":0.0836,"sek_pr_kr":null,"storeRank":12,"storeRankOf":42},{"id":"p229","host":"thansen.dk","store":"thansen","name":"LOL, Assortment helårs, 138 pcs.","type":"Andet","price":149,"deal":"","deal3for2":false,"nem":146.6,"skud":null,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/sortimenter/lol-assortment-helaars-138-pcs/-233366054","g_pr_kr":0.9839,"skud_pr_kr":null,"sek_pr_kr":null,"storeRank":30,"storeRankOf":42},{"id":"p230","host":"thansen.dk","store":"thansen","name":"Midnat/Diablo Mix, Assortment, 15 pcs","type":"Sortiment","price":399,"deal":"","deal3for2":false,"nem":336.2,"skud":5,"sek":null,"kaliber":null,"kalSrc":null,"url":"https://www.thansen.dk/fyrvaerkeri/sortimenter/midnat/diablo-mix-assortment-15-pcs/-234032819","g_pr_kr":0.8426,"skud_pr_kr":0.0125,"sek_pr_kr":null,"storeRank":37,"storeRankOf":42}];
+</script>
+<script>
+(function(){
+"use strict";
+const L = window.KrudtLogic;
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const byId = new Map(DATA.map(d => [d.id, d]));
+const HOSTS = [...new Set(DATA.map(d => d.host))];
+const storeName = h => (DATA.find(d => d.host === h) || {}).store || h;
+const TYPES = [...new Set(DATA.map(d => d.type))].sort((a,b) => DATA.filter(d=>d.type===b).length - DATA.filter(d=>d.type===a).length);
+
+const kr = (x, dec) => { if (x == null || !isFinite(x)) return "–"; const d = dec != null ? dec : (Math.abs(x - Math.round(x)) < 0.005 ? 0 : 2); return x.toLocaleString("da-DK", {minimumFractionDigits: d, maximumFractionDigits: d}) + " kr"; };
+const n1 = (x, d=1) => x == null || !isFinite(x) ? "–" : x.toLocaleString("da-DK", {minimumFractionDigits: 0, maximumFractionDigits: d});
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ---------- state ----------
+const KEY = "krudt-planner-v1";
+const uid = () => Math.random().toString(36).slice(2, 9);
+function newList(name){ return { id: uid(), name, budget: null, items: {} }; }
+let S = load();
+function load(){
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.lists) && s.lists.length) { s.lists.forEach(l => l.items ||= {}); if (!s.lists.find(l => l.id === s.activeId)) s.activeId = s.lists[0].id; s.prefs ||= {}; return s; } } catch(e){}
+  const l = newList("Nytår " + new Date().getFullYear());
+  return { lists: [l], activeId: l.id, prefs: {} };
+}
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){ toast("Kunne ikke gemme lokalt"); } }
+const active = () => S.lists.find(l => l.id === S.activeId) || S.lists[0];
+const prefs = S.prefs;
+prefs.stores ||= []; prefs.types ||= []; prefs.sort ||= "gpk"; prefs.kal ||= 0;
+prefs.bStores ||= []; prefs.strat ||= "nem"; if (prefs.bUse3 == null) prefs.bUse3 = true; if (prefs.bKeep == null) prefs.bKeep = true;
+
+function lines(list){ return Object.entries(list.items).filter(([id, v]) => byId.has(id) && v.qty > 0).map(([id, v]) => ({ item: byId.get(id), qty: v.qty, bought: !!v.bought })); }
+function setQty(id, q){ const l = active(); if (q <= 0) delete l.items[id]; else { const prev = l.items[id]; l.items[id] = { qty: q, bought: !!(prev && prev.bought && q <= prev.qty) }; } save(); renderAll(); }
+function toggleBought(id){ const l = active(); const it = l.items[id]; if (!it) l.items[id] = { qty: 1, bought: true }; else it.bought = !it.bought; save(); renderAll(); }
+
+let toastT;
+function toast(msg){ const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = "none", 2200); }
+
+// ---------- top ----------
+function renderTop(){
+  const l = active();
+  $("#listSel").innerHTML = S.lists.map(x => '<option value="' + x.id + '"' + (x.id === l.id ? " selected" : "") + '>' + esc(x.name) + '</option>').join("");
+  const bt = $("#budgetTop"); if (document.activeElement !== bt) bt.value = l.budget ?? "";
+  const bb = $("#budgetB"); if (document.activeElement !== bb) bb.value = l.budget ?? "";
+  const ls = lines(l);
+  const bought = ls.filter(x => x.bought), plan = ls.filter(x => !x.bought);
+  const cb = L.priceLines(bought).pay, cp = L.priceLines(plan).pay;
+  const all = L.priceLines(ls), t = L.totals(ls);
+  $("#sPlan").textContent = kr(cp);
+  $("#sBought").textContent = kr(cb);
+  const left = $("#sLeft");
+  if (l.budget == null) { left.textContent = "–"; left.classList.remove("over"); }
+  else { const r = l.budget - all.pay; left.textContent = kr(r); left.classList.toggle("over", r < 0); }
+  $("#sNem").textContent = n1(t.nem, 0) + " g";
+  $("#sSkud").textContent = n1(t.skud, 0);
+  const bar = $("#bar");
+  if (l.budget && l.budget > 0) {
+    const over = all.pay > l.budget;
+    bar.classList.toggle("over", over);
+    const scale = over ? all.pay : l.budget;
+    $("#barB").style.width = (cb / scale * 100) + "%";
+    $("#barP").style.width = (cp / scale * 100) + "%";
+  } else { $("#barB").style.width = "0"; $("#barP").style.width = "0"; bar.classList.remove("over"); }
+  let sub = n1(t.nem, 0) + " g NEM, " + n1(t.skud, 0) + " skud, " + t.count + " stk.";
+  if (all.save > 0) sub += " Rabat " + kr(all.save) + ".";
+  $("#subLine").textContent = sub;
+}
+function setBudget(v){
+  const l = active();
+  const x = parseFloat(String(v).replace(",", "."));
+  l.budget = (v === "" || !isFinite(x) || x < 0) ? null : x;
+  save(); renderTop();
+}
+$("#budgetTop").addEventListener("input", e => setBudget(e.target.value));
+$("#budgetB").addEventListener("input", e => { setBudget(e.target.value); });
+$("#budgetB").addEventListener("change", () => { if (lastOpt) runOptimizer(); });
+$("#listSel").addEventListener("change", e => { S.activeId = e.target.value; save(); lastOpt = null; $("#optOut").innerHTML = ""; renderAll(); });
+
+// ---------- tabs ----------
+let tab = "katalog";
+function showTab(t){
+  tab = t;
+  ["katalog","budget","liste"].forEach(x => $("#view-" + x).hidden = x !== t);
+  $$(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t ? "true" : "false"));
+  try { history.replaceState(null, "", "#" + t); } catch(e){}
+  window.scrollTo(0, 0);
+}
+$$(".tabs button").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// ---------- catalog ----------
+function effPrice(it){ return prefs.eff && it.deal3for2 ? it.price * 2 / 3 : it.price; }
+function gpk(it){ return it.nem > 0 ? it.nem / effPrice(it) : null; }
+function spk(it){ return it.skud > 0 ? it.skud / effPrice(it) : null; }
+
+function chip(label, pressed, count, attrs){ return '<button class="chip" aria-pressed="' + (pressed ? "true" : "false") + '" ' + attrs + '>' + esc(label) + (count != null ? '<span class="c">' + count + '</span>' : "") + '</button>'; }
+function renderChips(){
+  const sc = $("#storeChips");
+  sc.innerHTML = chip("Alle butikker", prefs.stores.length === 0, DATA.length, 'data-store=""') + HOSTS.map(h => chip(storeName(h), prefs.stores.includes(h), DATA.filter(d => d.host === h).length, 'data-store="' + h + '"')).join("");
+  $("#typeChips").innerHTML = chip("Alle typer", prefs.types.length === 0, null, 'data-type=""') + TYPES.map(t => chip(t, prefs.types.includes(t), DATA.filter(d => d.type === t).length, 'data-type="' + esc(t) + '"')).join("");
+  $("#kalChips").innerHTML = [[0,"Alle"],[20,"Ø20+"],[25,"Ø25+"],[30,"Ø30+"]].map(([v,l]) => chip(l, prefs.kal === v, null, 'data-kal="' + v + '"')).join("");
+  $("#sort").value = prefs.sort;
+  $("#fDeal").checked = !!prefs.deal; $("#fNem").checked = !!prefs.onlyNem; $("#fEff").checked = !!prefs.eff; $("#fHideOther").checked = !!prefs.hideOther;
+  $("#maxPrice").value = prefs.maxPrice ?? ""; $("#maxPriceR").value = prefs.maxPrice ?? 4000;
+  const n = [prefs.maxPrice != null, prefs.kal > 0, prefs.deal, prefs.onlyNem, prefs.eff, prefs.hideOther].filter(Boolean).length;
+  $("#moreBtn").textContent = n ? "Flere filtre (" + n + ")" : "Flere filtre";
+}
+$("#storeChips").addEventListener("click", e => { const b = e.target.closest("[data-store]"); if (!b) return; const h = b.dataset.store; if (!h) prefs.stores = []; else prefs.stores = prefs.stores.includes(h) ? prefs.stores.filter(x => x !== h) : [...prefs.stores, h]; save(); renderChips(); renderCatalog(); });
+$("#typeChips").addEventListener("click", e => { const b = e.target.closest("[data-type]"); if (!b) return; const t = b.dataset.type; if (!t) prefs.types = []; else prefs.types = prefs.types.includes(t) ? prefs.types.filter(x => x !== t) : [...prefs.types, t]; save(); renderChips(); renderCatalog(); });
+$("#kalChips").addEventListener("click", e => { const b = e.target.closest("[data-kal]"); if (!b) return; prefs.kal = +b.dataset.kal; save(); renderChips(); renderCatalog(); });
+$("#moreBtn").addEventListener("click", () => { const m = $("#more"); m.hidden = !m.hidden; $("#moreBtn").setAttribute("aria-expanded", String(!m.hidden)); });
+$("#sort").addEventListener("change", e => { prefs.sort = e.target.value; save(); renderCatalog(); });
+$("#q").addEventListener("input", renderCatalog);
+$("#maxPrice").addEventListener("input", e => { const v = parseFloat(e.target.value); prefs.maxPrice = isFinite(v) && v > 0 ? v : null; $("#maxPriceR").value = prefs.maxPrice ?? 4000; save(); renderChips(); renderCatalog(); });
+$("#maxPriceR").addEventListener("input", e => { const v = +e.target.value; prefs.maxPrice = v >= 4000 ? null : v; $("#maxPrice").value = prefs.maxPrice ?? ""; save(); renderChips(); renderCatalog(); });
+[["#fDeal","deal"],["#fNem","onlyNem"],["#fEff","eff"],["#fHideOther","hideOther"]].forEach(([sel, k]) => $(sel).addEventListener("change", e => { prefs[k] = e.target.checked; save(); renderChips(); renderCatalog(); }));
+$("#resetF").addEventListener("click", () => { Object.assign(prefs, { stores: [], types: [], kal: 0, maxPrice: null, deal: false, onlyNem: false, eff: false, hideOther: false }); $("#q").value = ""; save(); renderChips(); renderCatalog(); });
+
+const norm = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ø/g, "o");
+function filtered(){
+  const q = norm($("#q").value.trim());
+  const terms = q ? q.split(/\s+/) : [];
+  return DATA.filter(it => {
+    if (prefs.stores.length && !prefs.stores.includes(it.host)) return false;
+    if (prefs.types.length && !prefs.types.includes(it.type)) return false;
+    if (prefs.maxPrice != null && it.price > prefs.maxPrice) return false;
+    if (prefs.kal > 0 && !(it.kaliber >= prefs.kal)) return false;
+    if (prefs.deal && !it.deal3for2) return false;
+    if (prefs.onlyNem && !(it.nem > 0)) return false;
+    if (prefs.hideOther && !(it.nem > 0)) return false;
+    if (terms.length) { const hay = norm(it.name + " " + it.store + " " + it.host + " " + it.type); if (!terms.every(t => hay.includes(t))) return false; }
+    return true;
+  });
+}
+const desc = (f) => (a, b) => { const x = f(a), y = f(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return y - x; };
+function sortItems(arr, mode){
+  const a = [...arr].sort((x, y) => (x.category ? 1 : 0) - (y.category ? 1 : 0));
+  const cat = (x, y) => (x.category ? 1 : 0) - (y.category ? 1 : 0);
+  if (mode === "gpk" || mode === "store") a.sort((x, y) => cat(x, y) || desc(gpk)(x, y));
+  else if (mode === "spk") a.sort((x, y) => cat(x, y) || desc(spk)(x, y));
+  else if (mode === "plo") a.sort((x, y) => cat(x, y) || x.price - y.price);
+  else if (mode === "phi") a.sort((x, y) => cat(x, y) || y.price - x.price);
+  else if (mode === "nem") a.sort((x, y) => cat(x, y) || desc(x => x.nem)(x, y));
+  else if (mode === "kal") a.sort((x, y) => cat(x, y) || desc(x => x.kaliber)(x, y));
+  return a;
+}
+function rowHTML(it){
+  const l = active(); const st = l.items[it.id];
+  const g = gpk(it);
+  const meta = ['<span>' + esc(it.store) + '</span>', '<span>' + esc(it.type) + '</span>'];
+  if (it.storeRank && it.storeRank <= 3) meta.push('<span class="rank">#' + it.storeRank + ' i ' + esc(it.store) + '</span>');
+  if (it.deal) meta.push('<span class="deal">' + esc(it.deal) + '</span>');
+  const specs = ['<span>pris <b>' + kr(it.price) + '</b></span>'];
+  specs.push('<span>NEM <b>' + (it.nem != null ? n1(it.nem) + " g" : "–") + '</b></span>');
+  if (it.skud) specs.push('<span>skud <b>' + it.skud + '</b></span>');
+  if (it.sek) specs.push('<span>sek. <b>' + it.sek + '</b></span>');
+  if (it.kaliber) specs.push('<span>kaliber <b>Ø' + it.kaliber + '</b></span>');
+  if (g != null) specs.push('<span class="gpk">g/kr <b>' + n1(g, 2) + '</b>' + (prefs.eff && it.deal3for2 ? ' <small>med 3 for 2</small>' : "") + '</span>');
+  const want = st && st.qty > 0
+    ? '<div class="step" role="group" aria-label="Antal"><button data-dec="' + it.id + '" aria-label="Færre">−</button><output>' + st.qty + '</output><button data-inc="' + it.id + '" aria-label="Flere">+</button></div>'
+    : '<button class="btn want" data-want="' + it.id + '">Vil købe</button>';
+  const bought = '<button class="btn bought" data-bought="' + it.id + '" aria-pressed="' + (st && st.bought ? "true" : "false") + '">' + (st && st.bought ? "Købt" : "Markér købt") + '</button>';
+  return '<li class="prow"><div class="phead"><a class="pname" href="' + esc(it.url) + '" target="_blank" rel="noopener">' + esc(it.name) + '</a><a class="ext" href="' + esc(it.url) + '" target="_blank" rel="noopener" aria-label="Åbn hos ' + esc(it.store) + '">Åbn</a></div>'
+    + '<div class="meta">' + meta.join("") + '</div>'
+    + (it.note ? '<div class="note">' + esc(it.note) + '</div>' : "")
+    + '<div class="specs">' + specs.join("") + '</div>'
+    + '<div class="acts">' + want + bought + '</div></li>';
+}
+function renderCatalog(){
+  const arr = filtered();
+  $("#resCount").textContent = arr.length + " af " + DATA.length + " varer";
+  $("#effNote").textContent = prefs.eff ? "g/kr regnet med 3 for 2" : "";
+  const c = $("#catalog");
+  if (!arr.length) { c.innerHTML = '<div class="empty">Ingen varer matcher filtrene.</div>'; return; }
+  if (prefs.sort === "store") {
+    const groups = HOSTS.map(h => ({ h, items: sortItems(arr.filter(x => x.host === h), "gpk") })).filter(g => g.items.length);
+    groups.forEach(g => g.best = g.items.find(x => !x.category && gpk(x) != null));
+    groups.sort((a, b) => ((b.best && gpk(b.best)) || 0) - ((a.best && gpk(a.best)) || 0));
+    c.innerHTML = groups.map(g => '<div class="grouphead"><span class="t">' + esc(storeName(g.h)) + '</span><span class="s">' + g.items.length + ' varer' + (g.best ? ", bedst " + n1(gpk(g.best), 2) + " g/kr" : "") + '</span></div><ul class="list">' + g.items.map(rowHTML).join("") + '</ul>').join("");
+  } else {
+    c.innerHTML = '<ul class="list">' + sortItems(arr, prefs.sort).map(rowHTML).join("") + '</ul>';
+  }
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("button"); if (!t) return;
+  const l = active();
+  if (t.dataset.want) setQty(t.dataset.want, 1);
+  else if (t.dataset.inc) setQty(t.dataset.inc, ((l.items[t.dataset.inc] || {}).qty || 0) + 1);
+  else if (t.dataset.dec) setQty(t.dataset.dec, ((l.items[t.dataset.dec] || {}).qty || 0) - 1);
+  else if (t.dataset.bought) toggleBought(t.dataset.bought);
+  else if (t.dataset.remove) setQty(t.dataset.remove, 0);
+});
+
+// ---------- budget helper ----------
+function renderBStores(){
+  $("#bStores").innerHTML = chip("Alle", prefs.bStores.length === 0, null, 'data-bs=""') + HOSTS.map(h => chip(storeName(h), prefs.bStores.includes(h), null, 'data-bs="' + h + '"')).join("");
+  $$("#strat input").forEach(i => i.checked = i.value === prefs.strat);
+  $("#bUse3").checked = !!prefs.bUse3; $("#bKeep").checked = !!prefs.bKeep;
+}
+$("#bStores").addEventListener("click", e => { const b = e.target.closest("[data-bs]"); if (!b) return; const h = b.dataset.bs; if (!h) prefs.bStores = []; else prefs.bStores = prefs.bStores.includes(h) ? prefs.bStores.filter(x => x !== h) : [...prefs.bStores, h]; save(); renderBStores(); if (lastOpt) runOptimizer(); });
+$("#strat").addEventListener("change", e => { prefs.strat = e.target.value; save(); if (lastOpt) runOptimizer(); });
+$("#bUse3").addEventListener("change", e => { prefs.bUse3 = e.target.checked; save(); if (lastOpt) runOptimizer(); });
+$("#bKeep").addEventListener("change", e => { prefs.bKeep = e.target.checked; save(); if (lastOpt) runOptimizer(); });
+let lastOpt = null;
+function runOptimizer(){
+  const l = active();
+  const out = $("#optOut");
+  if (l.budget == null || l.budget <= 0) { out.innerHTML = '<div class="empty">Skriv et budget først.</div>'; lastOpt = null; return; }
+  const existing = lines(l).map(x => ({ item: x.item, qty: x.qty }));
+  const r = L.optimize(DATA, { budget: l.budget, stores: prefs.bStores, strategy: prefs.strat, use3for2: prefs.bUse3, keepExisting: prefs.bKeep, existing });
+  lastOpt = r;
+  const keptIds = new Set(r.kept.map(k => k.item.id));
+  const keptQty = Object.fromEntries(r.kept.map(k => [k.item.id, k.qty]));
+  let html = '<div class="result"><h3 style="margin-top:0">Forslag til ' + kr(l.budget) + '</h3>';
+  if (r.overKept) html += '<p class="note" style="color:var(--red)">De varer, du allerede har valgt, koster mere end budgettet. Fjern noget, eller hæv budgettet.</p>';
+  html += '<div class="kpis"><div><div class="k">Pris i alt</div><div class="v">' + kr(r.total) + '</div></div><div><div class="k">Tilbage</div><div class="v"' + (r.remaining < 0 ? ' style="color:var(--red)"' : "") + '>' + kr(r.remaining) + '</div></div><div><div class="k">g NEM</div><div class="v">' + n1(r.nem, 0) + ' g</div></div><div><div class="k">Skud</div><div class="v">' + n1(r.skud, 0) + '</div></div></div>';
+  if (r.save > 0) html += '<p class="note">Heraf rabat fra tilbud: ' + kr(r.save) + '.</p>';
+  if (r.kept.length) html += '<p class="note">Indeholder ' + r.kept.reduce((s, k) => s + k.qty, 0) + ' stk., du allerede har valgt.</p>';
+  if (!r.all.length) html += '<div class="empty">Budgettet rækker ikke til nogen varer med de valgte butikker.</div>';
+  const groups = HOSTS.map(h => ({ h, ls: r.all.filter(x => x.item.host === h) })).filter(g => g.ls.length);
+  for (const g of groups) {
+    const sub = L.priceLines(g.ls, { use3for2: prefs.bUse3 }).pay;
+    html += '<div class="grouphead"><span class="t">' + esc(storeName(g.h)) + '</span><span class="s">' + g.ls.reduce((s, x) => s + x.qty, 0) + ' stk., ' + kr(sub) + '</span></div>';
+    for (const x of g.ls) {
+      const kq = keptQty[x.item.id] || 0;
+      html += '<div class="rline"><span><a class="pname" href="' + esc(x.item.url) + '" target="_blank" rel="noopener">' + esc(x.item.name) + '</a>' + (kq ? ' <span class="mut small">(valgt: ' + kq + ')</span>' : "") + '</span><span class="q">' + x.qty + ' × ' + kr(x.item.price) + '</span><span class="d">' + (x.item.nem != null ? n1(x.item.nem * x.qty) + " g NEM" : "NEM ukendt") + (x.item.skud ? ", " + x.item.skud * x.qty + " skud" : "") + (x.item.deal ? ", " + esc(x.item.deal) : "") + '</span></div>';
+    }
+  }
+  if (r.all.length) html += '<div class="toolbar" style="margin-top:14px"><button class="btn primary" id="optAdd">Tilføj til min liste</button><button class="btn" id="optReplace">Erstat min liste</button></div>';
+  html += '</div>';
+  out.innerHTML = html;
+  const add = $("#optAdd"), rep = $("#optReplace");
+  if (add) add.addEventListener("click", () => {
+    const lst = active();
+    for (const a of r.added) { const cur = lst.items[a.item.id]; lst.items[a.item.id] = { qty: (cur ? cur.qty : 0) + a.qty, bought: false }; }
+    if (!r.kept.length && !prefs.bKeep) { /* added contains full proposal */ }
+    save(); renderAll(); toast("Forslaget er lagt på listen"); showTab("liste");
+  });
+  if (rep) rep.addEventListener("click", () => {
+    const lst = active();
+    const old = lst.items; const next = {};
+    for (const x of r.all) next[x.item.id] = { qty: x.qty, bought: !!(old[x.item.id] && old[x.item.id].bought) };
+    // keep bought items that are not in the proposal? Only if "behold" is on; handled by optimizer keeping them.
+    lst.items = next; save(); renderAll(); toast("Listen er erstattet"); showTab("liste");
+  });
+}
+$("#runOpt").addEventListener("click", runOptimizer);
+
+// ---------- list ----------
+function renderList(){
+  const l = active();
+  $("#listTitle").textContent = l.name;
+  const ls = lines(l);
+  const box = $("#shopList");
+  if (!ls.length) { box.innerHTML = '<div class="empty">Listen er tom. Gå til Katalog og tryk “Vil købe” på de varer, du vil have med, eller brug Budget-hjælperen.</div>'; $("#listSummary").innerHTML = ""; }
+  else {
+    const bought = ls.filter(x => x.bought), missing = ls.filter(x => !x.bought);
+    const all = L.priceLines(ls);
+    let s = '<div class="kpis"><div><div class="k">Købt</div><div class="v" style="color:var(--grn)">' + bought.reduce((a, x) => a + x.qty, 0) + ' stk., ' + kr(L.priceLines(bought).pay) + '</div></div><div><div class="k">Mangler at købe</div><div class="v">' + missing.reduce((a, x) => a + x.qty, 0) + ' stk., ' + kr(L.priceLines(missing).pay) + '</div></div></div>';
+    if (all.save > 0) s += '<p class="note">Tilbud sparer ' + kr(all.save) + ' i alt (3 for 2 regnes samlet pr. butik).</p>';
+    $("#listSummary").innerHTML = s;
+    const groups = HOSTS.map(h => ({ h, ls: ls.filter(x => x.item.host === h) })).filter(g => g.ls.length);
+    box.innerHTML = groups.map(g => {
+      const p = L.priceLines(g.ls);
+      const cnt = g.ls.reduce((a, x) => a + x.qty, 0);
+      return '<div class="grouphead"><span class="t">' + esc(storeName(g.h)) + '</span><span class="s">' + cnt + ' stk., ' + kr(p.pay) + (p.save > 0 ? " (rabat " + kr(p.save) + ")" : "") + '</span></div>'
+        + g.ls.map(x => '<div class="lrow' + (x.bought ? " done" : "") + '"><input type="checkbox" data-chk="' + x.item.id + '"' + (x.bought ? " checked" : "") + ' aria-label="Købt: ' + esc(x.item.name) + '"><div>'
+          + '<a class="lname" href="' + esc(x.item.url) + '" target="_blank" rel="noopener">' + esc(x.item.name) + '</a>'
+          + '<div class="meta"><span>' + esc(x.item.type) + '</span>' + (x.item.deal ? '<span class="deal">' + esc(x.item.deal) + '</span>' : "") + (x.item.nem != null ? '<span class="mono">' + n1(x.item.nem * x.qty) + ' g NEM</span>' : "") + '</div>'
+          + '<div class="lbot"><div class="step"><button data-dec="' + x.item.id + '" aria-label="Færre">−</button><output>' + x.qty + '</output><button data-inc="' + x.item.id + '" aria-label="Flere">+</button></div><span class="lprice">' + kr(x.item.price * x.qty) + '</span><button class="linkbtn" data-remove="' + x.item.id + '" style="color:var(--mut)">Fjern</button></div>'
+          + '</div></div>').join("");
+    }).join("");
+  }
+  $("#savedLists").innerHTML = S.lists.map(x => {
+    const xl = lines(x); const p = L.priceLines(xl);
+    return '<li class="' + (x.id === l.id ? "active" : "") + '"><div><div class="sn">' + esc(x.name) + '</div><div class="small mut mono">' + xl.reduce((a, y) => a + y.qty, 0) + ' stk., ' + kr(p.pay) + (x.budget != null ? ", budget " + kr(x.budget) : "") + '</div></div>'
+      + '<div class="sa">' + (x.id === l.id ? "" : '<button data-open="' + x.id + '">Åbn</button>') + '<button data-rename="' + x.id + '">Omdøb</button><button data-dup="' + x.id + '">Duplikér</button>' + (S.lists.length > 1 ? '<button data-del="' + x.id + '" style="color:var(--red)">Slet</button>' : "") + '</div></li>';
+  }).join("");
+}
+$("#shopList").addEventListener("change", e => { const c = e.target.closest("[data-chk]"); if (!c) return; const l = active(); if (l.items[c.dataset.chk]) { l.items[c.dataset.chk].bought = c.checked; save(); renderAll(); } });
+$("#savedLists").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const id = b.dataset.open || b.dataset.rename || b.dataset.dup || b.dataset.del;
+  const x = S.lists.find(y => y.id === id); if (!x) return;
+  if (b.dataset.open) { S.activeId = id; lastOpt = null; $("#optOut").innerHTML = ""; }
+  else if (b.dataset.rename) { const n = prompt("Nyt navn", x.name); if (n && n.trim()) x.name = n.trim(); }
+  else if (b.dataset.dup) { const c = JSON.parse(JSON.stringify(x)); c.id = uid(); c.name = x.name + " (kopi)"; S.lists.push(c); S.activeId = c.id; }
+  else if (b.dataset.del) { if (!confirm('Slet listen "' + x.name + '"?')) return; S.lists = S.lists.filter(y => y.id !== id); if (S.activeId === id) S.activeId = S.lists[0].id; }
+  save(); renderAll();
+});
+$("#newList").addEventListener("click", () => { const n = prompt("Navn på ny liste", "Liste " + (S.lists.length + 1)); if (n == null) return; const l = newList(n.trim() || "Liste " + (S.lists.length + 1)); S.lists.push(l); S.activeId = l.id; save(); renderAll(); });
+
+function listText(){
+  const l = active(); const ls = lines(l);
+  const out = [l.name + (l.budget != null ? " (budget " + kr(l.budget) + ")" : "")];
+  const groups = HOSTS.map(h => ({ h, ls: ls.filter(x => x.item.host === h) })).filter(g => g.ls.length);
+  for (const g of groups) {
+    const p = L.priceLines(g.ls);
+    out.push("", storeName(g.h) + " (" + kr(p.pay) + ")");
+    for (const x of g.ls) out.push((x.bought ? "[x] " : "[ ] ") + x.qty + " × " + x.item.name + ", " + kr(x.item.price) + (x.item.deal ? ", " + x.item.deal : ""));
+  }
+  const all = L.priceLines(ls), t = L.totals(ls);
+  out.push("", "I alt: " + kr(all.pay) + (all.save > 0 ? " (rabat " + kr(all.save) + ")" : "") + ", " + n1(t.nem, 0) + " g NEM, " + t.skud + " skud");
+  if (l.budget != null) out.push("Tilbage af budget: " + kr(l.budget - all.pay));
+  return out.join("\n");
+}
+$("#copyList").addEventListener("click", async () => {
+  const txt = listText();
+  try { await navigator.clipboard.writeText(txt); toast("Listen er kopieret"); }
+  catch(e) { $("#textOut").value = txt; $("#textDlg").showModal(); }
+});
+$("#copyNow").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#textOut").value); toast("Kopieret"); } catch(e) { $("#textOut").select(); } });
+$("#closeDlg").addEventListener("click", () => $("#textDlg").close());
+$("#exportAll").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify({ app: "krudt-planner", version: 1, exported: new Date().toISOString(), lists: S.lists, activeId: S.activeId }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "krudt-lister-" + new Date().toISOString().slice(0, 10) + ".json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+$("#importAll").addEventListener("click", () => $("#importFile").click());
+$("#importFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const lists = Array.isArray(j) ? j : j.lists;
+    if (!Array.isArray(lists) || !lists.length) throw new Error("format");
+    const clean = lists.filter(x => x && typeof x === "object").map(x => ({ id: uid(), name: String(x.name || "Importeret liste"), budget: typeof x.budget === "number" ? x.budget : null, items: Object.fromEntries(Object.entries(x.items || {}).filter(([id, v]) => byId.has(id) && v && v.qty > 0).map(([id, v]) => [id, { qty: Math.max(1, v.qty | 0), bought: !!v.bought }])) }));
+    if (!clean.length) throw new Error("format");
+    if (!confirm("Importér " + clean.length + " liste(r)? De tilføjes til dine gemte lister.")) return;
+    S.lists.push(...clean); S.activeId = clean[0].id; save(); renderAll(); toast("Backup importeret");
+  } catch(err) { alert("Filen kunne ikke læses som en backup fra Krudt-planlæggeren."); }
+  e.target.value = "";
+});
+
+function renderAll(){ renderTop(); renderCatalog(); renderList(); }
+renderChips(); renderBStores(); renderAll();
+const h = location.hash.replace("#", "");
+showTab(["katalog","budget","liste"].includes(h) ? h : "katalog");
+$("#foot").textContent = DATA.length + " varer fra " + HOSTS.length + " butikker, fra prisarket. Priser hos AFAC og Krudtkammeret er omregnet fra øre til kroner. Lister gemmes kun i denne browser.";
+})();
+</script>
+</body>
+</html>
