@@ -23,6 +23,12 @@ import {
   isMonthlyCheckDue,
   formatDa,
   formatShortDateDa,
+  FOOD_GROUPS,
+  classifyStockItem,
+  suggestStockPlacement,
+  getStockView,
+  getSoonExpiring,
+  buildPlanCards,
 } from "./logic.js";
 import {
   getAllState,
@@ -39,11 +45,14 @@ import {
   deleteShoppingExtra,
   exportBackup,
   importBackup,
+  setKv,
 } from "./db.js";
 import {
   downscaleImageFile,
   fetchImageAsDataUrl,
   lookupOpenFoodFacts,
+  fetchImageAsDataUrl as fetchPhoto,
+  CameraBarcodeScanner,
 } from "./scanner.js";
 
 const ui = {
@@ -51,6 +60,10 @@ const ui = {
   activePlanId: ACTION_PLANS[0].id,
   contactsViewMode: "region",
   regionMenuOpen: false,
+  stockSection: "mad",
+  foodGroup: "alle",
+  planStep: {},
+  highlightId: "",
   state: null,
   activeScanner: null,
   toastTimer: null,
@@ -84,7 +97,7 @@ function showToast(msg) {
   toastEl.hidden = false;
   ui.toastTimer = setTimeout(() => {
     toastEl.hidden = true;
-  }, 2800);
+  }, 1800);
 }
 
 function updateOnlineBadge() {
@@ -364,58 +377,152 @@ function renderHjem() {
 }
 
 // ============================================================
-// TAB 2: FORRÅD
+// TAB 2: FORRÅD — det du HAR på lager
 // ============================================================
+function itemMeta(it) {
+  const parts = [`${formatDa(it.count)} stk.`];
+  if (it.amount && !(Number(it.amount) === 1 && (it.unit === "stk" || !it.unit))) {
+    parts.push(`${formatDa(it.amount)} ${it.unit === "doegn" ? "døgn" : it.unit === "stk" ? "stk." : it.unit}`);
+  }
+  if (it.location) parts.push(it.location);
+  return parts.join(" · ");
+}
+
+function expiryLabel(it, now = new Date()) {
+  if (!it.expiryDate) return { text: "Ingen dato", cls: "none" };
+  const d = daysUntil(it.expiryDate, now);
+  if (d !== null && d < 0) return { text: "Udløbet " + formatShortDateDa(it.expiryDate), cls: "expired" };
+  if (d !== null && d <= 30) return { text: formatShortDateDa(it.expiryDate), cls: "soon" };
+  return { text: formatShortDateDa(it.expiryDate), cls: "" };
+}
+
+function daysUntil(iso, now = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!m) return null;
+  const exp = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((exp - today) / 86400000);
+}
+
+function stockRow(it, opts = {}) {
+  const exp = expiryLabel(it);
+  const place = classifyStockItem(it);
+  const groupName = place.section === "mad" ? (FOOD_GROUPS.find((g) => g.id === place.group)?.name || "") : "";
+  const where = opts.showWhere
+    ? (place.section === "mad" ? `Mad · ${groupName}` : place.section === "drikke" ? "Drikke" : "Udstyr")
+    : "";
+  return `
+    <li class="srow ${ui.highlightId === it.id ? "fresh" : ""}" data-item-row="${esc(it.id)}">
+      ${it.photo ? `<img class="item-thumb" src="${esc(it.photo)}" alt="">` : ""}
+      <button type="button" class="srow-main" data-edit-item="${esc(it.id)}" aria-label="Redigér ${esc(it.name)}">
+        <span class="srow-name">${esc(it.name || "Uden navn")}</span>
+        <span class="srow-meta tnum">${esc(itemMeta(it))}${where ? " · " + esc(where) : ""}</span>
+      </button>
+      <span class="srow-exp tnum ${exp.cls}">${esc(exp.text)}</span>
+      <span class="srow-actions">
+        <button type="button" class="mini-btn" data-used-item="${esc(it.id)}">Brugt</button>
+        <button type="button" class="mini-btn danger" data-del-item="${esc(it.id)}" aria-label="Slet ${esc(it.name)}">Slet</button>
+      </span>
+    </li>`;
+}
+
 function renderForraad() {
   const { settings, inventory, manualChecks, shoppingExtra, shoppingChecked } = ui.state;
   const days = settings.targetDays;
-  const areas = getForraadAreas(inventory, manualChecks, settings, days);
-  const doneAreas = areas.filter((a) => a.tone === "ok").length;
+  const section = ui.stockSection;
+  const view = getStockView(inventory, section, ui.foodGroup);
+  const soon = getSoonExpiring(inventory, new Date(), 30);
+  const evaluation = evaluateChecklist(inventory, manualChecks, settings, days);
   const shopList = buildShoppingList(inventory, manualChecks, shoppingExtra, settings, days);
   const uncheckedCount = shopList.filter((item) => !((shoppingChecked && shoppingChecked[item.id]) || item.checked)).length;
+  const sectionNames = { mad: "Mad", drikke: "Drikke", udstyr: "Udstyr" };
+
+  const chips = section === "mad"
+    ? `<div class="chips" role="group" aria-label="Madkategorier">
+        ${[{ id: "alle", name: "Alle" }, ...FOOD_GROUPS].map((g) => `
+          <button type="button" class="chip ${ui.foodGroup === g.id ? "on" : ""}" data-food-group="${g.id}" aria-pressed="${ui.foodGroup === g.id}">${esc(g.name)}${view.counts[g.id] ? ` <span class="tnum">${view.counts[g.id]}</span>` : ""}</button>
+        `).join("")}
+      </div>`
+    : "";
+
+  const emptyText = section === "drikke"
+    ? "Ingen drikkevarer på lager endnu. Scan fx vand eller sodavand."
+    : section === "udstyr"
+      ? "Intet udstyr registreret endnu. Tilføj fx radio, lygte eller førstehjælp."
+      : "Ingen mad i denne kategori endnu. Scan en vare for at lægge den på lager.";
 
   mainEl.innerHTML = `
-    <div>
+    <div class="stock">
       <header class="page-head">
         <h1 class="page-title">Forråd</h1>
+        <button type="button" class="btn-w head-scan" id="btn-scan-vare">Scan vare</button>
       </header>
 
-      <div class="seg" role="group" aria-label="Vælg mål i døgn">
-        <button type="button" class="${days === 3 ? "on" : ""}" data-days="3" aria-pressed="${days === 3}">3 døgn</button>
-        <button type="button" class="${days === 7 ? "on" : ""}" data-days="7" aria-pressed="${days === 7}">7 døgn</button>
+      <div class="seg seg3" role="group" aria-label="Vælg del af forrådet">
+        ${["mad", "drikke", "udstyr"].map((s) => `
+          <button type="button" class="${section === s ? "on" : ""}" data-section="${s}" aria-pressed="${section === s}">${sectionNames[s]}</button>
+        `).join("")}
       </div>
+
+      ${soon.length > 0 ? `
+        <section class="glass soon" aria-label="Snart udløb">
+          <div class="haster-top">
+            <span class="lbl">Snart udløb</span>
+            <span class="cnt tnum">${soon.length === 1 ? "1 vare" : soon.length + " varer"} inden for 30 dage</span>
+          </div>
+          <ul class="slist">
+            ${soon.slice(0, 5).map((it) => stockRow(it, { showWhere: true })).join("")}
+          </ul>
+        </section>` : ""}
+
+      ${chips}
 
       <div class="f-sum">
-        <span class="sec-lbl">Områder</span>
-        <span class="a tnum">${doneAreas} af ${areas.length} klar</span>
+        <span class="sec-lbl">${section === "mad" && ui.foodGroup !== "alle" ? esc(FOOD_GROUPS.find((g) => g.id === ui.foodGroup)?.name || "Mad") : sectionNames[section]}</span>
+        <span class="a tnum">${view.items.length === 1 ? "1 vare" : view.items.length + " varer"}</span>
       </div>
 
-      <section class="glass f-list" aria-label="Beredskabsområder">
-        ${areas.map((area) => `
-          <button type="button" class="frow ${area.tone}" data-open-area="${esc(area.id)}">
-            <span class="k">${esc(area.name)}</span>
-            <span class="v">${esc(area.statusText)}</span>
-          </button>
-        `).join("")}
-      </section>
-
-      <div class="scan-wrap">
-        <button type="button" class="btn-primary" id="btn-scan-vare">Scan vare</button>
-      </div>
-
-      <section class="glass indk">
-        <button type="button" class="frow" id="btn-open-indkoeb">
-          <span class="k">Indkøbsliste (${uncheckedCount})</span>
-          <span class="v">Se liste</span>
-        </button>
+      <section class="glass stock-list" aria-label="Varer på lager">
+        ${view.items.length === 0
+          ? `<p class="empty">${emptyText}</p>`
+          : `<ul class="slist">${view.items.map((it) => stockRow(it)).join("")}</ul>`}
       </section>
 
       <div class="sub-actions">
         <button type="button" class="txt-btn" id="btn-add-manual">Tilføj vare manuelt</button>
+        ${section === "udstyr" ? '<button type="button" class="txt-btn" id="btn-open-checklist">Tjekliste for udstyr</button>' : ""}
       </div>
+
+      <section class="glass compact-list" aria-label="Parathed og indkøb">
+        <div class="crow">
+          <span class="k">Parathed</span>
+          <span class="seg mini" role="group" aria-label="Vælg mål i døgn">
+            <button type="button" class="${days === 3 ? "on" : ""}" data-days="3" aria-pressed="${days === 3}">3 døgn</button>
+            <button type="button" class="${days === 7 ? "on" : ""}" data-days="7" aria-pressed="${days === 7}">7 døgn</button>
+          </span>
+          <span class="v tnum">${evaluation.readinessScore} %</span>
+        </div>
+        <button type="button" class="crow" id="btn-open-indkoeb">
+          <span class="k">Indkøbsliste (${uncheckedCount})</span>
+          <span class="v">Se liste</span>
+        </button>
+      </section>
     </div>
   `;
 
+  mainEl.querySelectorAll("[data-section]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ui.stockSection = btn.dataset.section;
+      ui.highlightId = "";
+      renderForraad();
+    });
+  });
+  mainEl.querySelectorAll("[data-food-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ui.foodGroup = btn.dataset.foodGroup;
+      renderForraad();
+    });
+  });
   mainEl.querySelectorAll("[data-days]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextDays = Number(btn.dataset.days) === 7 ? 7 : 3;
@@ -424,70 +531,58 @@ function renderForraad() {
       await reloadState();
     });
   });
-
-  mainEl.querySelectorAll("[data-open-area]").forEach((btn) => {
-    btn.addEventListener("click", () => openAreaModal(btn.dataset.openArea));
+  mainEl.querySelectorAll("[data-edit-item]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = ui.state.inventory.find((i) => i.id === btn.dataset.editItem);
+      if (item) openItemModal(item);
+    });
+  });
+  mainEl.querySelectorAll("[data-used-item]").forEach((btn) => {
+    btn.addEventListener("click", () => handleMarkUsed(btn.dataset.usedItem));
+  });
+  mainEl.querySelectorAll("[data-del-item]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const item = ui.state.inventory.find((i) => i.id === btn.dataset.delItem);
+      if (!item) return;
+      if (!window.confirm(`Slet "${item.name}" fra forrådet?`)) return;
+      await deleteInventoryItem(item.id);
+      await reloadState();
+      showToast("Vare slettet.");
+    });
   });
 
   document.getElementById("btn-scan-vare").addEventListener("click", openScannerModal);
   document.getElementById("btn-open-indkoeb").addEventListener("click", openShoppingModal);
-  document.getElementById("btn-add-manual").addEventListener("click", () => openItemModal({ category: "mad" }));
+  document.getElementById("btn-add-manual").addEventListener("click", () => {
+    const preset = section === "drikke"
+      ? { category: "vand", checklistId: "vand_drikkevand", stockSection: "drikke", unit: "L" }
+      : section === "udstyr"
+        ? { category: "stroem", stockSection: "udstyr" }
+        : { category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: ui.foodGroup !== "alle" ? ui.foodGroup : "" };
+    openItemModal(preset);
+  });
+  const checklistBtn = document.getElementById("btn-open-checklist");
+  if (checklistBtn) checklistBtn.addEventListener("click", openEquipmentChecklist);
 }
 
-function openAreaModal(areaId) {
+function openEquipmentChecklist() {
   const { settings, inventory, manualChecks } = ui.state;
-  const days = settings.targetDays;
-  const areas = getForraadAreas(inventory, manualChecks, settings, days);
-  const area = areas.find((a) => a.id === areaId);
-  if (!area) return;
-
-  const areaItems = inventory.filter((it) => it.category === areaId && (Number(it.count) || 0) > 0);
-
-  openModal(area.name, `
-    <div class="lbl">Tjekliste</div>
-    <ul class="g-list">
-      ${area.rows.map((row) => `
-        <li class="g-row">
-          <div class="g-main">
-            <div class="g-ttl">${esc(row.title)}</div>
-            <div class="g-sub">${esc(row.statusText)}</div>
-          </div>
-          <div class="g-actions">
-            <button type="button" class="btn-glass" data-toggle-check="${esc(row.id)}">
-              ${row.isManual ? "Klaret" : "Markér klaret"}
-            </button>
-          </div>
-        </li>
-      `).join("")}
-    </ul>
-
-    <div class="lbl" style="margin-top:8px">Varer på lager (${areaItems.length})</div>
-    ${areaItems.length === 0
-      ? '<p class="g-sub">Ingen varer registreret i dette område endnu.</p>'
-      : `<ul class="g-list">
-          ${areaItems.map((it) => `
-            <li class="g-row">
-              ${it.photo ? `<img class="item-thumb" src="${esc(it.photo)}" alt="${esc(it.name)}">` : ""}
-              <div class="g-main">
-                <div class="g-ttl">${esc(it.name)}</div>
-                <div class="g-sub tnum">
-                  ${esc(it.count)} stk. · ${formatDa(it.amount)} ${esc(it.unit)}
-                  ${it.expiryDate ? ` · Udløber ${esc(formatShortDateDa(it.expiryDate))}` : ""}
-                  ${it.location ? ` · ${esc(it.location)}` : ""}
-                </div>
-              </div>
-              <div class="g-actions">
-                <button type="button" class="btn-glass" data-used-item="${esc(it.id)}">Brugt</button>
-                <button type="button" class="btn-glass" data-edit-item="${esc(it.id)}">Redigér</button>
-              </div>
-            </li>
-          `).join("")}
-        </ul>`
-    }
-
-    <div class="btn-row" style="margin-top:8px">
-      <button type="button" class="btn-primary" id="btn-area-add">Tilføj vare i ${esc(area.name.toLowerCase())}</button>
-    </div>
+  const areas = getForraadAreas(inventory, manualChecks, settings, settings.targetDays).filter((a) => !["mad", "vand"].includes(a.id));
+  openModal("Tjekliste for udstyr", `
+    ${areas.map((area) => `
+      <div class="lbl">${esc(area.name)} · ${esc(area.statusText)}</div>
+      <ul class="g-list">
+        ${area.rows.map((row) => `
+          <li class="g-row">
+            <div class="g-main">
+              <div class="g-ttl">${esc(row.title)}</div>
+              <div class="g-sub">${esc(row.statusText)}</div>
+            </div>
+            <button type="button" class="btn-glass" data-toggle-check="${esc(row.id)}" aria-pressed="${row.isManual}">${row.isManual ? "Klaret" : "Markér klaret"}</button>
+          </li>
+        `).join("")}
+      </ul>
+    `).join("")}
   `, (body) => {
     body.querySelectorAll("[data-toggle-check]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -496,30 +591,24 @@ function openAreaModal(areaId) {
         next[id] = !next[id];
         await saveManualChecks(next);
         await reloadState();
-        openAreaModal(areaId);
+        openEquipmentChecklist();
       });
-    });
-
-    body.querySelectorAll("[data-used-item]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await handleMarkUsed(btn.dataset.usedItem);
-        openAreaModal(areaId);
-      });
-    });
-
-    body.querySelectorAll("[data-edit-item]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const item = ui.state.inventory.find((i) => i.id === btn.dataset.editItem);
-        if (item) openItemModal(item);
-      });
-    });
-
-    body.querySelector("#btn-area-add").addEventListener("click", () => {
-      const defaultChecklist = area.rows[0]?.id || "";
-      const defaultUnit = areaId === "vand" ? "L" : areaId === "betaling" ? "kr" : "stk";
-      openItemModal({ category: areaId, checklistId: defaultChecklist, unit: defaultUnit });
     });
   });
+}
+
+function openAreaModal(areaId) {
+  // Bruges fra Planer: vis udstyrets tjekliste, eller spring til Mad/Drikke.
+  if (areaId === "mad" || areaId === "vand") {
+    ui.stockSection = areaId === "vand" ? "drikke" : "mad";
+    ui.tab = "forraad";
+    render();
+    return;
+  }
+  ui.stockSection = "udstyr";
+  ui.tab = "forraad";
+  render();
+  openEquipmentChecklist();
 }
 
 async function handleMarkUsed(itemId) {
@@ -630,6 +719,7 @@ function openShoppingModal() {
   });
 }
 
+
 // ============================================================
 // TAB 3: PLANER
 // ============================================================
@@ -639,8 +729,38 @@ function renderPlaner() {
   const evaluation = evaluateChecklist(inventory, manualChecks, settings, settings.targetDays);
   const plan = ACTION_PLANS.find((p) => p.id === ui.activePlanId) || ACTION_PLANS[0];
   const linkedRows = evaluation.rows.filter((r) => plan.linkedChecklistIds.includes(r.id));
-
+  const cards = buildPlanCards(plan);
+  const idx = Math.min(Math.max(0, ui.planStep[plan.id] || 0), cards.length - 1);
+  const card = cards[idx];
+  const checks = ui.state.planChecks || {};
   const fmtStep = (text) => esc(text.replaceAll("{RADIO}", region.primaryRadio));
+  const stepCards = cards.filter((c) => c.kind === "step");
+  const doneCount = stepCards.filter((c, i) => checks[`${plan.id}:${cards.indexOf(c)}`]).length;
+
+  const body = card.kind === "step"
+    ? `
+      <div class="phase-label ${card.urgent ? "urgent" : ""}">${esc(card.phase)}</div>
+      <p class="step-count tnum">Trin ${card.index} af ${card.total}</p>
+      <p class="step-text">${fmtStep(card.text)}</p>
+      <button type="button" class="check-step ${checks[`${plan.id}:${idx}`] ? "done" : ""}" id="btn-step-check" aria-pressed="${Boolean(checks[`${plan.id}:${idx}`])}">
+        ${checks[`${plan.id}:${idx}`] ? "Klaret" : "Markér trin som klaret"}
+      </button>`
+    : `
+      <div class="phase-label">Udstyr</div>
+      <p class="step-count">Relevant udstyr fra dit forråd</p>
+      <ul class="g-list">
+        ${linkedRows.map((row) => `
+          <li class="g-row">
+            <div class="g-main">
+              <div class="g-ttl">${esc(row.title)}</div>
+              <div class="g-sub" style="color:${row.covered ? "var(--sage)" : "var(--warm)"}">${esc(row.statusText)}</div>
+              ${row.linkedItems.length > 0 ? `<div class="g-sub">Placering: ${esc(row.linkedItems.map((i) => i.location || i.name).join(", "))}</div>` : ""}
+            </div>
+            <button type="button" class="btn-glass" data-go-area="${esc(row.category)}">Se</button>
+          </li>
+        `).join("")}
+      </ul>
+      <div class="source-note">Kilde: ${esc(plan.source)}</div>`;
 
   mainEl.innerHTML = `
     <div class="stack">
@@ -658,43 +778,22 @@ function renderPlaner() {
         `).join("")}
       </div>
 
-      <section class="glass card-pad">
-        <div class="phase-label urgent">Gør nu</div>
-        <ol class="phase-list">
-          ${plan.now.map((s) => `<li>${fmtStep(s)}</li>`).join("")}
-        </ol>
+      <div class="phase-track" aria-label="Faser">
+        ${["Gør nu", "Den første time", "De første 3 døgn", "Udstyr"].map((label) => `
+          <span class="phase-dot ${card.phase === label ? "on" : ""}">${label}</span>
+        `).join("")}
+      </div>
+
+      <section class="glass card-pad action-card" aria-live="polite">
+        ${body}
       </section>
 
-      <section class="glass card-pad">
-        <div class="phase-label">Den første time</div>
-        <ol class="phase-list">
-          ${plan.firstHour.map((s) => `<li>${fmtStep(s)}</li>`).join("")}
-        </ol>
-      </section>
-
-      <section class="glass card-pad">
-        <div class="phase-label">De første 3 døgn</div>
-        <ol class="phase-list">
-          ${plan.threeDays.map((s) => `<li>${fmtStep(s)}</li>`).join("")}
-        </ol>
-        <div class="source-note">Kilde: ${esc(plan.source)}</div>
-      </section>
-
-      <section class="glass card-pad">
-        <div class="phase-label">Relevant udstyr fra dit forråd</div>
-        <ul class="g-list">
-          ${linkedRows.map((row) => `
-            <li class="g-row">
-              <div class="g-main">
-                <div class="g-ttl">${esc(row.title)}</div>
-                <div class="g-sub" style="color:${row.covered ? "var(--sage)" : "var(--warm)"}">${esc(row.statusText)}</div>
-                ${row.linkedItems.length > 0 ? `<div class="g-sub">Placering: ${esc(row.linkedItems.map((i) => i.location || i.name).join(", "))}</div>` : ""}
-              </div>
-              <button type="button" class="btn-glass" data-go-area="${esc(row.category)}">Se</button>
-            </li>
-          `).join("")}
-        </ul>
-      </section>
+      <div class="step-nav">
+        <button type="button" class="btn-glass step-btn" id="btn-step-prev" ${idx === 0 ? "disabled" : ""}>Tilbage</button>
+        <span class="step-pos tnum">${idx + 1} / ${cards.length} · ${doneCount} klaret</span>
+        <button type="button" class="btn-primary step-btn" id="btn-step-next" ${idx === cards.length - 1 ? "disabled" : ""}>Næste</button>
+      </div>
+      ${card.kind !== "udstyr" ? '<div class="sub-actions"><button type="button" class="txt-btn" id="btn-step-gear">Se udstyr til planen</button></div>' : ""}
     </div>
   `;
 
@@ -704,44 +803,67 @@ function renderPlaner() {
       renderPlaner();
     });
   });
-
+  const go = (delta) => {
+    ui.planStep[plan.id] = Math.min(Math.max(0, idx + delta), cards.length - 1);
+    renderPlaner();
+  };
+  document.getElementById("btn-step-prev").addEventListener("click", () => go(-1));
+  document.getElementById("btn-step-next").addEventListener("click", () => go(1));
+  const gear = document.getElementById("btn-step-gear");
+  if (gear) gear.addEventListener("click", () => {
+    ui.planStep[plan.id] = cards.length - 1;
+    renderPlaner();
+  });
+  const checkBtn = document.getElementById("btn-step-check");
+  if (checkBtn) checkBtn.addEventListener("click", async () => {
+    const key = `${plan.id}:${idx}`;
+    const next = { ...(ui.state.planChecks || {}) };
+    next[key] = !next[key];
+    ui.state.planChecks = next;
+    await setKv("planChecks", next);
+    renderPlaner();
+  });
   mainEl.querySelectorAll("[data-go-area]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ui.tab = "forraad";
-      render();
-      openAreaModal(btn.dataset.goArea);
-    });
+    btn.addEventListener("click", () => openAreaModal(btn.dataset.goArea));
   });
 }
 
 // ============================================================
 // TAB 4: KONTAKTER
 // ============================================================
+function sirenGraphic(kind) {
+  // Egen illustration af signalmønsteret (ikke pjecens billede).
+  const stroke = "rgba(255,255,255,0.92)";
+  let shapes = "";
+  if (kind === 0) {
+    // Søg indenfor: tonen stiger hurtigt og falder langsomt, gentages fire gange.
+    for (let i = 0; i < 4; i++) {
+      const x = 8 + i * 76;
+      shapes += `<path d="M${x} 62 L${x + 14} 12 Q${x + 40} 30 ${x + 66} 62 Z" fill="rgba(255,210,168,0.85)"/>`;
+    }
+  } else if (kind === 1) {
+    // Luftalarm: hurtigt faldende toner på ca. ét sekund hver.
+    for (let i = 0; i < 18; i++) {
+      const x = 8 + i * 17;
+      shapes += `<path d="M${x} 12 Q${x + 6} 30 ${x + 13} 62 L${x + 13} 62 L${x} 62 Z" fill="rgba(255,180,172,0.88)"/>`;
+    }
+  } else {
+    // Afvarsling: én lang, ensartet tone.
+    shapes = `<path d="M8 62 L8 22 L304 22 L304 62 Z" fill="rgba(185,224,194,0.85)"/>`;
+  }
+  return `<svg class="siren-graf" viewBox="0 0 320 78" role="img" aria-label="Signalmønster" focusable="false">
+    <line x1="4" y1="62" x2="316" y2="62" stroke="${stroke}" stroke-opacity="0.35" stroke-width="1.5"/>
+    ${shapes}
+    <text x="6" y="75" fill="rgba(255,255,255,0.6)" font-size="9">0 sek</text>
+    <text x="314" y="75" text-anchor="end" fill="rgba(255,255,255,0.6)" font-size="9">45 sek</text>
+  </svg>`;
+}
+
 function renderKontakter() {
   const { settings, contacts } = ui.state;
   const region = getRegionById(settings.region);
-  const showAll = ui.contactsViewMode === "hele_landet";
-  const fmRows = showAll ? DR_FM_TABLE : DR_FM_TABLE.filter((r) => r.regionId === region.id);
-
-  const regionalRowsHtml = showAll
-    ? REGIONS.map((r) => `
-        <li class="g-row">
-          <div class="g-main">
-            <div class="g-ttl">${esc(r.laegevagtLabel)}</div>
-            <div class="g-sub">${esc(r.name)}</div>
-          </div>
-          <a class="call-chip" href="tel:${esc(r.laegevagtTel)}">${esc(r.laegevagtNumber)}</a>
-        </li>
-      `).join("")
-    : `
-        <li class="g-row">
-          <div class="g-main">
-            <div class="g-ttl">${esc(region.laegevagtLabel)}</div>
-            <div class="g-sub">Uden for egen læges åbningstid</div>
-          </div>
-          <a class="call-chip" href="tel:${esc(region.laegevagtTel)}">${esc(region.laegevagtNumber)}</a>
-        </li>
-      `;
+  const fmRows = DR_FM_TABLE.filter((r) => r.regionId === region.id);
+  const shelters = ui.state.shelterPlaces || [];
 
   mainEl.innerHTML = `
     <div class="stack">
@@ -750,13 +872,11 @@ function renderKontakter() {
         <button type="button" class="page-action" id="btn-open-settings">Indstillinger</button>
       </header>
 
-      <div class="seg" role="group" aria-label="Visningsomfang">
-        <button type="button" class="${!showAll ? "on" : ""}" id="btn-view-region" aria-pressed="${!showAll}">${esc(region.shortName)}</button>
-        <button type="button" class="${showAll ? "on" : ""}" id="btn-view-all" aria-pressed="${showAll}">Hele landet</button>
-      </div>
-
       <section class="glass card-pad">
-        <div class="lbl">Faste nødnumre</div>
+        <div class="f-sum" style="margin:0 0 4px">
+          <span class="lbl">Nødnumre</span>
+          <span class="a">${esc(region.shortName)}</span>
+        </div>
         <ul class="g-list">
           ${NATIONAL_NUMBERS.map((n) => `
             <li class="g-row">
@@ -767,7 +887,13 @@ function renderKontakter() {
               <a class="call-chip ${n.id === "112" ? "em" : ""}" href="tel:${esc(n.tel)}">${esc(n.number)}</a>
             </li>
           `).join("")}
-          ${regionalRowsHtml}
+          <li class="g-row">
+            <div class="g-main">
+              <div class="g-ttl">${esc(region.laegevagtLabel)}</div>
+              <div class="g-sub">Uden for egen læges åbningstid · ${esc(region.shortName)}</div>
+            </div>
+            <a class="call-chip" href="tel:${esc(region.laegevagtTel)}">${esc(region.laegevagtNumber)}</a>
+          </li>
         </ul>
       </section>
 
@@ -795,7 +921,7 @@ function renderKontakter() {
                     <div class="g-sub">${esc(c.relation || "")}${c.phone ? ` · ${esc(c.phone)}` : ""}</div>
                   </div>
                   <div class="g-actions">
-                    ${c.phone ? `<a class="call-chip" href="tel:${esc(c.phone.replace(/s+/g, ""))}">Ring</a>` : ""}
+                    ${c.phone ? `<a class="call-chip" href="tel:${esc(c.phone.replace(/\s+/g, ""))}">Ring</a>` : ""}
                     <button type="button" class="btn-glass btn-danger-txt" data-del-contact="${esc(c.id)}">Slet</button>
                   </div>
                 </li>
@@ -806,17 +932,13 @@ function renderKontakter() {
 
       <section class="glass card-pad" id="radio-section">
         <div class="f-sum" style="margin:0 0 4px">
-          <span class="lbl">Officiel radio · ${showAll ? "Hele landet" : esc(region.shortName)}</span>
+          <span class="lbl">Officiel radio · ${esc(region.shortName)}</span>
           <button type="button" class="txt-btn" id="btn-geo-region" style="min-height:36px;font-size:13px">Foreslå fra placering</button>
         </div>
         <p class="g-sub">${esc(RADIO_INFO.summary)}</p>
         <table class="fm-table">
           <thead>
-            <tr>
-              <th>Distrikt</th>
-              <th>Sender</th>
-              <th>P4 FM</th>
-            </tr>
+            <tr><th>Distrikt</th><th>Sender</th><th>P4 FM</th></tr>
           </thead>
           <tbody>
             ${fmRows.map((row) => `
@@ -831,47 +953,67 @@ function renderKontakter() {
         <div class="source-note">Kilde: ${esc(RADIO_INFO.source)}</div>
       </section>
 
-      <section class="glass card-pad">
+      <section class="glass card-pad" id="sirener">
         <div class="lbl">Varslingssirener</div>
-        <ul class="g-list">
-          ${RADIO_INFO.sirens.map((s) => `
-            <li class="g-row">
-              <div class="g-main">
-                <div class="g-ttl">${esc(s.name)}</div>
-                <div class="g-sub">${esc(s.sound)}</div>
-                <div class="g-sub" style="color:#FFFFFF;margin-top:4px">${esc(s.action)}</div>
-              </div>
+        <p class="g-sub" style="margin-top:6px">De fysiske varslingssirener har tre signaler. Formen viser, hvordan tonen lyder.</p>
+        <ul class="g-list siren-list">
+          ${RADIO_INFO.sirens.map((s, i) => `
+            <li class="siren-item">
+              <div class="g-ttl">${esc(s.name)}</div>
+              ${sirenGraphic(i)}
+              <div class="g-sub">${esc(s.sound)}</div>
+              <div class="g-sub" style="color:#FFFFFF;margin-top:4px">${esc(s.action)}</div>
             </li>
           `).join("")}
         </ul>
         <div class="source-note">Kilde: ${esc(RADIO_INFO.sirenSource)}</div>
       </section>
 
-      <section class="glass card-pad">
-        <div class="lbl">Beskyttelsesrum</div>
-        <p class="g-sub" style="margin-top:8px">${esc(SHELTER_INFO.summary)}</p>
-        <p class="g-sub">${esc(SHELTER_INFO.localNote)}</p>
-        <ul class="g-list">
-          ${SHELTER_INFO.links.map((l) => `
-            <li class="g-row">
-              <a class="g-ttl" href="${esc(l.url)}" target="_blank" rel="noopener" style="text-decoration:underline;text-underline-offset:3px">${esc(l.label)}</a>
-            </li>
-          `).join("")}
+      <section class="glass card-pad" id="beskyttelsesrum">
+        <div class="f-sum" style="margin:0 0 4px">
+          <span class="lbl">Beskyttelsesrum</span>
+          <button type="button" class="txt-btn" id="btn-add-shelter" style="min-height:36px">Tilføj sted</button>
+        </div>
+        <p class="g-sub">Der findes ingen samlet offentlig oversigt over beskyttelsesrum. Gem dine egne steder her, så de virker uden net.</p>
+        <ul class="g-list shelter-guide">
+          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Sikringsrum ligger typisk i kælderen under boligblokke opført mellem 1950 og 1994. Tjek BBR eller spørg ejer eller kommune.</div></div></li>
+          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Rummene er ikke klargjorte i fredstid. Hvis de skal bruges, informerer og skilter kommunen og det lokale redningsberedskab til nærmeste rum.</div></div></li>
+          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Ved luftalarm: søg dækning, hvis du ikke kan nå et beskyttelsesrum, og bliv der til der afvarsles.</div></div></li>
         </ul>
+        <div class="lbl" style="margin-top:12px">Mine steder</div>
+        ${shelters.length === 0
+          ? '<p class="g-sub">Ingen steder gemt endnu.</p>'
+          : `<ul class="g-list">
+              ${shelters.map((s) => `
+                <li class="g-row">
+                  <div class="g-main">
+                    <div class="g-ttl">${esc(s.name)}</div>
+                    ${s.address ? `<div class="g-sub">${esc(s.address)}</div>` : ""}
+                    ${s.note ? `<div class="g-sub">${esc(s.note)}</div>` : ""}
+                  </div>
+                  <div class="g-actions">
+                    <button type="button" class="btn-glass" data-edit-shelter="${esc(s.id)}">Redigér</button>
+                    <button type="button" class="btn-glass btn-danger-txt" data-del-shelter="${esc(s.id)}">Slet</button>
+                  </div>
+                </li>
+              `).join("")}
+            </ul>`}
+        <details class="links-more">
+          <summary>Links (kræver net)</summary>
+          <ul class="g-list">
+            ${SHELTER_INFO.links.map((l) => `
+              <li class="g-row">
+                <a class="g-ttl" href="${esc(l.url)}" target="_blank" rel="noopener" style="text-decoration:underline;text-underline-offset:3px">${esc(l.label)}</a>
+              </li>
+            `).join("")}
+          </ul>
+        </details>
         <div class="source-note">Kilde: ${esc(SHELTER_INFO.source)}</div>
       </section>
     </div>
   `;
 
   document.getElementById("btn-open-settings").addEventListener("click", openSettingsModal);
-  document.getElementById("btn-view-region").addEventListener("click", () => {
-    ui.contactsViewMode = "region";
-    renderKontakter();
-  });
-  document.getElementById("btn-view-all").addEventListener("click", () => {
-    ui.contactsViewMode = "hele_landet";
-    renderKontakter();
-  });
   document.getElementById("btn-save-meeting").addEventListener("click", async () => {
     const val = document.getElementById("meeting-place").value.trim();
     await saveSettings({ ...ui.state.settings, meetingPlace: val });
@@ -896,12 +1038,64 @@ function renderKontakter() {
       { timeout: 6000, maximumAge: 600000 }
     );
   });
-
   mainEl.querySelectorAll("[data-del-contact]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await deleteContact(btn.dataset.delContact);
       await reloadState();
       showToast("Kontakt slettet.");
+    });
+  });
+  document.getElementById("btn-add-shelter").addEventListener("click", () => openShelterModal());
+  mainEl.querySelectorAll("[data-edit-shelter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const place = (ui.state.shelterPlaces || []).find((s) => s.id === btn.dataset.editShelter);
+      if (place) openShelterModal(place);
+    });
+  });
+  mainEl.querySelectorAll("[data-del-shelter]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const next = (ui.state.shelterPlaces || []).filter((s) => s.id !== btn.dataset.delShelter);
+      await setKv("shelterPlaces", next);
+      await reloadState();
+      showToast("Sted slettet.");
+    });
+  });
+}
+
+function openShelterModal(existing = null) {
+  openModal(existing ? "Redigér sted" : "Tilføj beskyttelsesrum", `
+    <form id="shelter-form" class="stack">
+      <div class="field">
+        <label for="sh-name">Navn</label>
+        <input type="text" id="sh-name" class="input" required placeholder="Fx kælderen i opgangen" value="${esc(existing?.name || "")}">
+      </div>
+      <div class="field">
+        <label for="sh-address">Adresse</label>
+        <input type="text" id="sh-address" class="input" placeholder="Fx Vestergade 12, kælder" value="${esc(existing?.address || "")}">
+      </div>
+      <div class="field">
+        <label for="sh-note">Note</label>
+        <input type="text" id="sh-note" class="input" placeholder="Fx nøgle hos viceværten" value="${esc(existing?.note || "")}">
+      </div>
+      <button type="submit" class="btn-primary">Gem sted</button>
+    </form>
+  `, (body) => {
+    body.querySelector("#shelter-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const place = {
+        id: existing?.id || uid(),
+        name: body.querySelector("#sh-name").value.trim(),
+        address: body.querySelector("#sh-address").value.trim(),
+        note: body.querySelector("#sh-note").value.trim(),
+      };
+      const list = [...(ui.state.shelterPlaces || [])];
+      const i = list.findIndex((s) => s.id === place.id);
+      if (i >= 0) list[i] = place;
+      else list.push(place);
+      await setKv("shelterPlaces", list);
+      closeModal();
+      await reloadState();
+      showToast("Sted gemt lokalt.");
     });
   });
 }
@@ -911,134 +1105,176 @@ function renderKontakter() {
 // ============================================================
 function openScannerModal() {
   openModal("Scan vare", `
-    <p class="g-sub">Scan stregkode med kameraet, eller indtast den manuelt. Kendte varer findes lokalt selv offline.</p>
+    <p class="g-sub">Scan stregkoden med kameraet, eller indtast den. Formularen åbner med det samme.</p>
     <div id="scanner-reader" class="scanner-box"></div>
-    <div id="scanner-status" class="g-sub">Starter kamera...</div>
+    <div id="scanner-status" class="g-sub" role="status">Starter kamera...</div>
     <form id="manual-barcode-form" class="btn-row">
-      <input type="text" id="manual-barcode-input" class="input tnum" inputmode="numeric" placeholder="Indtast stregkode" style="flex:1 1 160px">
-      <button type="submit" class="btn-w">Slå op</button>
+      <input type="text" id="manual-barcode-input" class="input tnum" inputmode="numeric" placeholder="Indtast stregkode" aria-label="Stregkode" style="flex:1 1 160px">
+      <button type="submit" class="btn-w">Fortsæt</button>
     </form>
     <button type="button" class="btn-glass" id="btn-scanner-manual">Tilføj vare uden stregkode</button>
   `, (body) => {
     const statusEl = body.querySelector("#scanner-status");
     let handled = false;
 
-    async function handleBarcode(code) {
+    function handleBarcode(code) {
       if (handled) return;
-      const clean = String(code || "").trim();
+      const clean = String(code || "").replace(/[^0-9A-Za-z]/g, "");
       if (!clean) return;
       handled = true;
       if (ui.activeScanner) {
-        try { await ui.activeScanner.stop(); } catch (_) {}
+        try { ui.activeScanner.stop(); } catch (_) {}
         ui.activeScanner = null;
       }
-      statusEl.textContent = `Slår ${clean} op...`;
-
-      const cached = await getBarcodeEntry(clean);
-      if (cached) {
-        openItemModal({ ...cached, barcode: clean, id: undefined });
-        return;
-      }
-
-      if (navigator.onLine) {
-        const found = await lookupOpenFoodFacts(clean);
-        if (found) {
-          let photo = null;
-          if (found.imageUrl) {
-            photo = await fetchImageAsDataUrl(found.imageUrl).catch(() => null);
-          }
-          openItemModal({
-            barcode: clean,
-            name: found.name || "",
-            category: found.category || "mad",
-            amount: found.amount || 1,
-            unit: found.unit || "stk",
-            photo,
-          });
-          return;
-        }
-      }
-
-      openItemModal({ barcode: clean, category: "mad" });
+      // Vis formularen straks. Opslaget kører bagefter og udfylder felterne.
+      openItemModal({ barcode: clean, fromScan: true });
     }
 
     body.querySelector("#manual-barcode-form").addEventListener("submit", (e) => {
       e.preventDefault();
       handleBarcode(body.querySelector("#manual-barcode-input").value);
     });
-
     body.querySelector("#btn-scanner-manual").addEventListener("click", () => {
-      openItemModal({ category: "mad" });
+      openItemModal({ category: "mad", stockSection: "mad" });
     });
 
-    if (typeof window.Html5Qrcode === "function") {
-      const scanner = new window.Html5Qrcode("scanner-reader");
-      ui.activeScanner = scanner;
-      scanner
-        .start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 220, height: 120 } },
-          (decoded) => handleBarcode(decoded),
-          () => {}
-        )
-        .then(() => {
-          statusEl.textContent = "Hold stregkoden inden for rammen.";
-        })
-        .catch(() => {
-          statusEl.textContent = "Kamera ikke tilgængeligt. Indtast stregkoden eller tilføj manuelt.";
-        });
-    } else {
-      statusEl.textContent = "Stregkodescanner indlæses — du kan også indtaste stregkoden manuelt.";
-    }
+    const scanner = new CameraBarcodeScanner(
+      body.querySelector("#scanner-reader"),
+      (decoded) => handleBarcode(decoded),
+      (msg) => { if (statusEl.isConnected) statusEl.textContent = msg; }
+    );
+    ui.activeScanner = scanner;
+    scanner.start().catch(() => {
+      if (statusEl.isConnected) statusEl.textContent = "Kameraet kunne ikke åbnes. Indtast stregkoden herunder.";
+    });
   });
+}
+
+async function fillFromLookup(barcode, body, token) {
+  const status = body.querySelector("#lookup-status");
+  const nameEl = body.querySelector("#f-name");
+  const setStatus = (t) => { if (status && status.isConnected) status.textContent = t; };
+
+  const applyFound = (found, sourceLabel) => {
+    if (ui.lookupToken !== token || !body.isConnected) return;
+    const placement = suggestStockPlacement(found);
+    if (nameEl && !nameEl.value.trim() && !nameEl.dataset.touched && found.name) nameEl.value = found.name;
+    const catEl = body.querySelector("#f-cat");
+    const checkEl = body.querySelector("#f-check");
+    const secEl = body.querySelector("#f-section");
+    const grpEl = body.querySelector("#f-group");
+    if (!body.dataset.userPlaced) {
+      if (catEl) catEl.value = placement.category;
+      if (checkEl && placement.checklistId) checkEl.value = placement.checklistId;
+      if (secEl) secEl.value = placement.stockSection;
+      if (grpEl && placement.foodGroup) grpEl.value = placement.foodGroup;
+      syncGroupVisibility(body);
+    }
+    const amountEl = body.querySelector("#f-amount");
+    const unitEl = body.querySelector("#f-unit");
+    if (amountEl && !amountEl.dataset.touched && found.amount) amountEl.value = found.amount;
+    if (unitEl && !unitEl.dataset.touched && found.unit) unitEl.value = found.unit;
+    body.dataset.offTags = JSON.stringify(found.categoriesTags || found.offTags || []);
+    setStatus(found.name ? `${sourceLabel}: ${found.name}` : `${sourceLabel}. Skriv selv navnet.`);
+    if (found.imageUrl && !body.dataset.photo) {
+      fetchPhoto(found.imageUrl).then((photo) => {
+        if (!photo || ui.lookupToken !== token || !body.isConnected || body.dataset.photo) return;
+        body.dataset.photo = photo;
+        const prev = body.querySelector("#photo-preview");
+        if (prev) prev.innerHTML = `<img class="item-thumb" src="${esc(photo)}" alt="Produktfoto">`;
+      }).catch(() => {});
+    } else if (found.photo && !body.dataset.photo) {
+      body.dataset.photo = found.photo;
+      const prev = body.querySelector("#photo-preview");
+      if (prev) prev.innerHTML = `<img class="item-thumb" src="${esc(found.photo)}" alt="Produktfoto">`;
+    }
+  };
+
+  try {
+    const cached = await getBarcodeEntry(barcode);
+    if (cached) {
+      applyFound(cached, "Kendte varer");
+      return;
+    }
+  } catch (_) {}
+
+  if (!navigator.onLine) {
+    setStatus("Offline. Udfyld selv navn og kategori.");
+    return;
+  }
+  setStatus("Finder produktet...");
+  const found = await lookupOpenFoodFacts(barcode);
+  if (ui.lookupToken !== token || !body.isConnected) return;
+  if (found) applyFound(found, "Fundet");
+  else setStatus("Produktet blev ikke fundet. Udfyld selv navn og kategori.");
+}
+
+function syncGroupVisibility(body) {
+  const secEl = body.querySelector("#f-section");
+  const wrap = body.querySelector("#f-group-wrap");
+  if (secEl && wrap) wrap.hidden = secEl.value !== "mad";
 }
 
 function openItemModal(initial = {}) {
   const isEdit = Boolean(initial.id);
   const categories = CATEGORIES.filter((c) => !c.petsOnly || ui.state.settings.hasPets);
   const activeChecklist = CHECKLIST_ITEMS.filter((c) => !c.petsOnly || ui.state.settings.hasPets);
+  const placed = classifyStockItem(initial);
+  const section = initial.stockSection || placed.section || "mad";
+  const group = initial.foodGroup || placed.group || "";
   let photoData = initial.photo || null;
+  const token = Symbol("lookup");
+  ui.lookupToken = token;
+  const fromScan = Boolean(initial.fromScan && !isEdit);
 
-  openModal(isEdit ? "Redigér vare" : "Tilføj vare", `
-    <form id="item-form" class="stack">
+  openModal(isEdit ? "Redigér vare" : fromScan ? "Gem scannet vare" : "Tilføj vare", `
+    <form id="item-form" class="stack" novalidate>
+      ${initial.barcode ? `<p class="g-sub tnum">Stregkode ${esc(initial.barcode)}</p>` : ""}
+      ${fromScan ? '<p class="g-sub" id="lookup-status" role="status">Finder produktet...</p>' : ""}
+      <div class="field">
+        <label for="f-expiry">Udløbsdato</label>
+        <input type="date" id="f-expiry" class="input tnum" required value="${esc(initial.expiryDate || "")}">
+        <label class="check-row small-check">
+          <input type="checkbox" id="f-no-expiry" ${isEdit && !initial.expiryDate ? "checked" : ""}>
+          <span>Ingen udløbsdato</span>
+        </label>
+      </div>
       <div class="field">
         <label for="f-name">Navn</label>
-        <input type="text" id="f-name" class="input" required placeholder="Fx Kildevand 2 L" value="${esc(initial.name || "")}">
+        <input type="text" id="f-name" class="input" placeholder="Fx Pepsi Max" value="${esc(initial.name || "")}">
       </div>
       <div class="field-grid">
         <div class="field">
-          <label for="f-cat">Område</label>
-          <select id="f-cat" class="select">
-            ${categories.map((c) => `<option value="${esc(c.id)}" ${c.id === (initial.category || "mad") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+          <label for="f-section">Lægges under</label>
+          <select id="f-section" class="select">
+            <option value="mad" ${section === "mad" ? "selected" : ""}>Mad</option>
+            <option value="drikke" ${section === "drikke" ? "selected" : ""}>Drikke</option>
+            <option value="udstyr" ${section === "udstyr" ? "selected" : ""}>Udstyr</option>
           </select>
         </div>
-        <div class="field">
-          <label for="f-check">Tjeklistepunkt</label>
-          <select id="f-check" class="select">
-            <option value="">Ingen kobling</option>
-            ${activeChecklist.map((c) => `<option value="${esc(c.id)}" ${c.id === initial.checklistId ? "selected" : ""}>${esc(c.title)}</option>`).join("")}
+        <div class="field" id="f-group-wrap" ${section === "mad" ? "" : "hidden"}>
+          <label for="f-group">Madkategori</label>
+          <select id="f-group" class="select">
+            <option value="">Vælg automatisk</option>
+            ${FOOD_GROUPS.map((g) => `<option value="${g.id}" ${g.id === group ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
           </select>
         </div>
       </div>
       <div class="field-grid">
         <div class="field">
           <label for="f-count">Antal (stk.)</label>
-          <input type="number" id="f-count" class="input tnum" min="1" step="1" required value="${esc(initial.count ?? 1)}">
+          <input type="number" id="f-count" class="input tnum" min="1" step="1" value="${esc(initial.count ?? 1)}">
         </div>
         <div class="field">
-          <label for="f-expiry">Udløbsdato (valgfri)</label>
-          <input type="date" id="f-expiry" class="input tnum" value="${esc(initial.expiryDate || "")}">
+          <label for="f-amount">Mængde pr. stk.</label>
+          <input type="number" id="f-amount" class="input tnum" min="0" step="any" value="${esc(initial.amount ?? 1)}">
         </div>
       </div>
       <div class="field-grid">
         <div class="field">
-          <label for="f-amount">Mængde pr. stk.</label>
-          <input type="number" id="f-amount" class="input tnum" min="0" step="any" required value="${esc(initial.amount ?? 1)}">
-        </div>
-        <div class="field">
           <label for="f-unit">Enhed</label>
           <select id="f-unit" class="select">
-            <option value="stk" ${initial.unit === "stk" ? "selected" : ""}>stk.</option>
+            <option value="stk" ${initial.unit === "stk" || !initial.unit ? "selected" : ""}>stk.</option>
             <option value="L" ${initial.unit === "L" ? "selected" : ""}>Liter (L)</option>
             <option value="ml" ${initial.unit === "ml" ? "selected" : ""}>Milliliter (ml)</option>
             <option value="kcal" ${initial.unit === "kcal" ? "selected" : ""}>kcal (2.000/døgn)</option>
@@ -1048,46 +1284,102 @@ function openItemModal(initial = {}) {
             <option value="kr" ${initial.unit === "kr" ? "selected" : ""}>Kroner (kr.)</option>
           </select>
         </div>
+        <div class="field">
+          <label for="f-location">Placering</label>
+          <input type="text" id="f-location" class="input" placeholder="Fx kælder" value="${esc(initial.location || "")}">
+        </div>
       </div>
-      <div class="field">
-        <label for="f-location">Placering (fx kælder, hylde 2)</label>
-        <input type="text" id="f-location" class="input" value="${esc(initial.location || "")}">
-      </div>
-      <div class="field">
-        <label for="f-photo">Foto (gemmes kun lokalt)</label>
-        <input type="file" id="f-photo" class="input" accept="image/*" capture="environment">
-        <div id="photo-preview">${photoData ? `<img class="item-thumb" src="${esc(photoData)}" alt="Valgt foto">` : ""}</div>
-      </div>
+      <details class="links-more">
+        <summary>Flere felter</summary>
+        <div class="field-grid" style="margin-top:10px">
+          <div class="field">
+            <label for="f-cat">Område</label>
+            <select id="f-cat" class="select">
+              ${categories.map((c) => `<option value="${esc(c.id)}" ${c.id === (initial.category || "mad") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-check">Tjeklistepunkt</label>
+            <select id="f-check" class="select">
+              <option value="">Ingen kobling</option>
+              ${activeChecklist.map((c) => `<option value="${esc(c.id)}" ${c.id === initial.checklistId ? "selected" : ""}>${esc(c.title)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label for="f-photo">Foto (gemmes kun lokalt)</label>
+          <input type="file" id="f-photo" class="input" accept="image/*" capture="environment">
+        </div>
+      </details>
+      <div id="photo-preview">${photoData ? `<img class="item-thumb" src="${esc(photoData)}" alt="Valgt foto">` : ""}</div>
+      <p class="g-sub form-error" id="item-error" role="alert" hidden></p>
       <div class="btn-row">
-        <button type="submit" class="btn-primary">${isEdit ? "Gem ændringer" : "Gem vare"}</button>
+        <button type="submit" class="btn-primary">${isEdit ? "Gem ændringer" : "Gem i forråd"}</button>
         ${isEdit ? '<button type="button" class="btn-glass" id="btn-item-used">Markér brugt</button>' : ""}
         ${isEdit ? '<button type="button" class="btn-glass btn-danger-txt" id="btn-item-del">Slet vare</button>' : ""}
       </div>
     </form>
   `, (body) => {
+    if (photoData) body.dataset.photo = photoData;
+    body.querySelector("#f-name").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
+    body.querySelector("#f-amount").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
+    body.querySelector("#f-unit").addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
+    const markPlaced = () => { body.dataset.userPlaced = "1"; };
+    body.querySelector("#f-section").addEventListener("change", () => { markPlaced(); syncGroupVisibility(body); });
+    body.querySelector("#f-group").addEventListener("change", markPlaced);
+    body.querySelector("#f-cat").addEventListener("change", markPlaced);
+
     body.querySelector("#f-photo").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
       photoData = await downscaleImageFile(file);
+      body.dataset.photo = photoData;
       body.querySelector("#photo-preview").innerHTML = `<img class="item-thumb" src="${esc(photoData)}" alt="Valgt foto">`;
     });
 
     body.querySelector("#item-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const err = body.querySelector("#item-error");
+      const expiryDate = body.querySelector("#f-expiry").value || "";
+      const noExpiry = body.querySelector("#f-no-expiry").checked;
+      if (!expiryDate && !noExpiry) {
+        err.hidden = false;
+        err.textContent = "Skriv udløbsdatoen, eller vælg Ingen udløbsdato.";
+        body.querySelector("#f-expiry").focus();
+        return;
+      }
+      const stockSection = body.querySelector("#f-section").value;
+      let category = body.querySelector("#f-cat").value;
+      let checklistId = body.querySelector("#f-check").value;
+      // Hold den gamle kategori i sync med den valgte del af forrådet.
+      if (!body.dataset.userPlaced || true) {
+        if (stockSection === "drikke" && category !== "vand" && category !== "mad") category = "mad";
+        if (stockSection === "mad" && category !== "mad") category = "mad";
+        if (stockSection === "udstyr" && ["mad", "vand"].includes(category)) category = "stroem";
+        if (stockSection === "drikke" && category === "vand") checklistId = checklistId || "vand_drikkevand";
+      }
+      const name = body.querySelector("#f-name").value.trim() || (initial.barcode ? `Vare ${initial.barcode}` : "Uden navn");
+      let offTags = initial.offTags || [];
+      try { if (body.dataset.offTags) offTags = JSON.parse(body.dataset.offTags); } catch (_) {}
       const item = {
+        ...(isEdit ? initial : {}),
         id: initial.id || uid(),
         barcode: initial.barcode || "",
-        name: body.querySelector("#f-name").value.trim(),
-        category: body.querySelector("#f-cat").value,
-        checklistId: body.querySelector("#f-check").value,
+        name,
+        category,
+        checklistId,
+        stockSection,
+        foodGroup: stockSection === "mad" ? body.querySelector("#f-group").value : "",
+        offTags,
         count: Math.max(1, Number(body.querySelector("#f-count").value) || 1),
         amount: Math.max(0, Number(body.querySelector("#f-amount").value) || 0),
         unit: body.querySelector("#f-unit").value,
-        expiryDate: body.querySelector("#f-expiry").value || "",
+        expiryDate: noExpiry ? "" : expiryDate,
         location: body.querySelector("#f-location").value.trim(),
-        photo: photoData,
+        photo: body.dataset.photo || photoData || null,
         updatedAt: new Date().toISOString(),
       };
+      delete item.fromScan;
       await putInventoryItem(item);
       if (item.barcode) {
         await putBarcodeEntry({
@@ -1095,14 +1387,25 @@ function openItemModal(initial = {}) {
           name: item.name,
           category: item.category,
           checklistId: item.checklistId,
+          stockSection: item.stockSection,
+          foodGroup: item.foodGroup,
+          offTags: item.offTags,
           amount: item.amount,
           unit: item.unit,
           photo: item.photo,
         });
       }
+      ui.lookupToken = null;
       closeModal();
+      const place = classifyStockItem(item);
+      ui.tab = "forraad";
+      ui.stockSection = place.section;
+      if (place.section === "mad") ui.foodGroup = "alle";
+      ui.highlightId = item.id;
       await reloadState();
-      showToast(isEdit ? "Vare opdateret." : "Vare gemt i forråd.");
+      showToast(isEdit ? "Vare opdateret." : `${item.name} er gemt under ${place.section === "mad" ? "Mad" : place.section === "drikke" ? "Drikke" : "Udstyr"}.`);
+      const row = document.querySelector(`[data-item-row="${CSS.escape(item.id)}"]`);
+      if (row) row.scrollIntoView({ block: "center" });
     });
 
     const btnUsed = body.querySelector("#btn-item-used");
@@ -1112,7 +1415,6 @@ function openItemModal(initial = {}) {
         await handleMarkUsed(initial.id);
       });
     }
-
     const btnDel = body.querySelector("#btn-item-del");
     if (btnDel) {
       btnDel.addEventListener("click", async () => {
@@ -1121,6 +1423,12 @@ function openItemModal(initial = {}) {
         await reloadState();
         showToast("Vare slettet.");
       });
+    }
+
+    if (fromScan && initial.barcode) {
+      fillFromLookup(initial.barcode, body, token);
+      const exp = body.querySelector("#f-expiry");
+      if (exp) exp.focus({ preventScroll: true });
     }
   });
 }

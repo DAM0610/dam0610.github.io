@@ -49,7 +49,7 @@ function tx(storeName, mode, fn) {
 }
 
 export async function getAllState() {
-  const [settingsRec, inventory, barcodeCatalogue, contacts, shoppingExtra, manualRec, shopChkRec] = await Promise.all([
+  const [settingsRec, inventory, barcodeCatalogue, contacts, shoppingExtra, manualRec, shopChkRec, shelterRec, planRec] = await Promise.all([
     tx("settings", "readonly", (s) => s.get("main")),
     tx("inventory", "readonly", (s) => s.getAll()),
     tx("barcodeCatalogue", "readonly", (s) => s.getAll()),
@@ -57,6 +57,8 @@ export async function getAllState() {
     tx("shoppingExtra", "readonly", (s) => s.getAll()),
     tx("kv", "readonly", (s) => s.get("manualChecks")),
     tx("kv", "readonly", (s) => s.get("shoppingChecked")),
+    tx("kv", "readonly", (s) => s.get("shelterPlaces")),
+    tx("kv", "readonly", (s) => s.get("planChecks")),
   ]);
   return {
     settings: { ...DEFAULT_SETTINGS, ...(settingsRec || {}) },
@@ -66,6 +68,8 @@ export async function getAllState() {
     shoppingExtra: shoppingExtra || [],
     manualChecks: (manualRec && manualRec.value) || {},
     shoppingChecked: (shopChkRec && shopChkRec.value) || {},
+    shelterPlaces: (shelterRec && shelterRec.value) || [],
+    planChecks: (planRec && planRec.value) || {},
   };
 }
 
@@ -81,6 +85,13 @@ export const deleteContact = (id) => tx("contacts", "readwrite", (s) => s.delete
 
 export const saveManualChecks = (obj) => tx("kv", "readwrite", (s) => s.put({ key: "manualChecks", value: obj }));
 export const saveShoppingChecked = (obj) => tx("kv", "readwrite", (s) => s.put({ key: "shoppingChecked", value: obj }));
+
+// Ekstra lokale lister (samme kv-store, ingen skemaændring): egne beskyttelsesrum og afkrydsede plantrin.
+export const getKv = async (key) => {
+  const rec = await tx("kv", "readonly", (s) => s.get(key));
+  return rec ? rec.value : undefined;
+};
+export const setKv = (key, value) => tx("kv", "readwrite", (s) => s.put({ key, value }));
 
 export const putShoppingExtra = (item) => tx("shoppingExtra", "readwrite", (s) => s.put(item));
 export const deleteShoppingExtra = (id) => tx("shoppingExtra", "readwrite", (s) => s.delete(id));
@@ -111,6 +122,8 @@ export async function exportBackup() {
 export async function importBackup(rawPayload) {
   const clean = validateBackupPayload(rawPayload);
   const db = await openDb();
+  // Bevar ekstra lokale lister, som ældre backup-filer ikke indeholder.
+  const [prevShelters, prevPlanChecks] = await Promise.all([getKv("shelterPlaces"), getKv("planChecks")]);
   await new Promise((resolve, reject) => {
     const stores = ["settings", "inventory", "barcodeCatalogue", "contacts", "kv", "shoppingExtra"];
     const t = db.transaction(stores, "readwrite");
@@ -122,6 +135,8 @@ export async function importBackup(rawPayload) {
     for (const se of clean.shoppingExtra) t.objectStore("shoppingExtra").put(se);
     t.objectStore("kv").put({ key: "manualChecks", value: clean.manualChecks });
     t.objectStore("kv").put({ key: "shoppingChecked", value: clean.shoppingChecked });
+    if (prevShelters) t.objectStore("kv").put({ key: "shelterPlaces", value: prevShelters });
+    if (prevPlanChecks) t.objectStore("kv").put({ key: "planChecks", value: prevPlanChecks });
     t.oncomplete = () => resolve();
     t.onerror = () => reject(t.error);
   });

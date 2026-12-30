@@ -1,7 +1,7 @@
 // Officielle data til Beredskab — baseret på "Forberedt på kriser" (Styrelsen for Samfundssikkerhed, 2026)
 // Alle kilder og skøn er angivet direkte på de enkelte punkter.
 
-export const APP_VERSION = "2.0.0";
+export const APP_VERSION = "2.1.0";
 
 export const ESTIMATES = {
   kcalPerPersonPerDay: 2000, // Skøn — pjecen angiver ikke fast kcal-tal
@@ -432,7 +432,7 @@ export const NATIONAL_NUMBERS = [
     number: "33 37 00 37",
     tel: "+4533370037",
     name: "Cyberhotline for digital sikkerhed",
-    desc: "Rådgivning ved it-svindel og digital sikkerhed.",
+    desc: "For alle borgere og virksomheder: råd om digital svindel, mistænkelige SMS’er og mails, og hjælp hvis dit MitID eller din identitet er misbrugt.",
     source: "Forberedt på kriser (2026), s. 20",
   },
 ];

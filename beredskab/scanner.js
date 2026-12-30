@@ -37,20 +37,26 @@ export async function fetchImageAsDataUrl(url, maxDim = 600) {
   }
 }
 
-export async function lookupOpenFoodFacts(barcode) {
+export const LOOKUP_TIMEOUT_MS = 2500;
+
+export async function lookupOpenFoodFacts(barcode, timeoutMs = LOOKUP_TIMEOUT_MS) {
   const clean = String(barcode || "").replace(/[^0-9A-Za-z]/g, "");
   if (!clean) return null;
   if (!navigator.onLine) return null;
 
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 7000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const res = await fetch(
       `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=product_name,product_name_da,brands,quantity,product_quantity,product_quantity_unit,nutriments,image_front_small_url,categories_tags`,
       { signal: ctrl.signal }
     );
     clearTimeout(timer);
-    if (!res.ok) return null;
+    // 404 = produktet findes ikke hos Open Food Facts. Læs body så forbindelsen lukkes pænt.
+    if (!res.ok) {
+      await res.text().catch(() => "");
+      return null;
+    }
     const data = await res.json();
     if (!data || data.status !== 1 || !data.product) return null;
 
@@ -61,8 +67,9 @@ export async function lookupOpenFoodFacts(barcode) {
       ? `${brand} — ${rawName}`
       : (rawName || brand || "");
 
-    const cats = Array.isArray(p.categories_tags) ? p.categories_tags.join(" ") : "";
-    const isWater = /water|vand|mineral-water/i.test(cats) || /kildevand|mineralvand|drikkevand/i.test(name);
+    const categoriesTags = Array.isArray(p.categories_tags) ? p.categories_tags : [];
+    const cats = categoriesTags.join(" ");
+    const isWater = /\bwaters?\b|mineral-water|spring-water/i.test(cats) || /kildevand|mineralvand|drikkevand/i.test(name);
 
     let amount = Number(p.product_quantity) || 0;
     let unit = isWater ? "L" : "g";
@@ -73,6 +80,9 @@ export async function lookupOpenFoodFacts(barcode) {
       else if (rawUnit === "cl") { amount = Number((amount / 100).toFixed(2)); unit = "L"; }
       else if (rawUnit === "l") { unit = "L"; }
       else if (amount >= 100) { amount = Number((amount / 1000).toFixed(2)); unit = "L"; }
+    } else if (/beverage|sodas|juices|drinks/i.test(cats)) {
+      unit = "stk";
+      amount = 1;
     } else {
       const kcal100 = Number(p.nutriments?.["energy-kcal_100g"] || p.nutriments?.["energy-kcal"]);
       if (kcal100 > 0 && amount > 0 && (rawUnit === "g" || rawUnit === "ml" || !rawUnit)) {
@@ -88,8 +98,7 @@ export async function lookupOpenFoodFacts(barcode) {
       }
     }
 
-    const photo = await fetchImageAsDataUrl(p.image_front_small_url || "", 500);
-
+    // Billedet hentes ikke her: formularen skal vises uden at vente på netværk.
     return {
       barcode: clean,
       name,
@@ -97,12 +106,34 @@ export async function lookupOpenFoodFacts(barcode) {
       checklistId: isWater ? "vand_drikkevand" : "mad_lager",
       amount: amount || 1,
       unit,
-      photo,
+      photo: null,
+      imageUrl: p.image_front_small_url || "",
+      categoriesTags,
       source: "Open Food Facts",
     };
   } catch {
     return null;
   }
+}
+
+// html5-qrcode kalder video.play() uden catch. Når kameraet lukkes, før afspilningen
+// er startet, giver det en ubehandlet "play() request was interrupted"-fejl.
+// Fang kun den fejl; andre afspilningsfejl sendes videre.
+let playGuardInstalled = false;
+function installPlayGuard() {
+  if (playGuardInstalled || typeof HTMLMediaElement === "undefined") return;
+  playGuardInstalled = true;
+  const originalPlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    const p = originalPlay.apply(this, args);
+    if (p && typeof p.catch === "function") {
+      return p.catch((err) => {
+        if (err && err.name === "AbortError") return undefined;
+        throw err;
+      });
+    }
+    return p;
+  };
 }
 
 export class CameraBarcodeScanner {
@@ -117,6 +148,7 @@ export class CameraBarcodeScanner {
   }
 
   async start() {
+    installPlayGuard();
     this.stop();
     this.running = true;
 
@@ -140,7 +172,7 @@ export class CameraBarcodeScanner {
           video.srcObject = stream;
           video.className = "scanner-video";
           this.containerEl.appendChild(video);
-          await video.play();
+          await video.play().catch(() => {});
           this.onStatus("Hold stregkoden roligt i rammen.");
 
           const tick = async () => {
@@ -217,6 +249,10 @@ export class CameraBarcodeScanner {
       q.stop().then(() => q.clear()).catch(() => {});
     }
     if (this.containerEl) {
+      // Sæt video på pause før den fjernes, så play() ikke afbrydes med en fejl.
+      this.containerEl.querySelectorAll("video").forEach((v) => {
+        try { v.pause(); v.srcObject = null; } catch (_) {}
+      });
       this.containerEl.innerHTML = "";
     }
   }

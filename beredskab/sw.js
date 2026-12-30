@@ -1,5 +1,5 @@
 // Versioneret Service Worker til fuld offline-brug
-const CACHE_NAME = "beredskab-v2";
+const CACHE_NAME = "beredskab-v3";
 const ASSETS = [
   "./",
   "./index.html",

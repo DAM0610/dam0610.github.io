@@ -496,3 +496,116 @@ export function formatShortDateDa(isoDate) {
   if (!d) return String(isoDate || "");
   return `${d.getUTCDate()}. ${MONTHS_DA[d.getUTCMonth()]}`;
 }
+
+
+// ============================================================
+// v7: Forråd opdelt i Mad / Drikke / Udstyr
+// Ekstra felter på varer (stockSection, foodGroup) er valgfri —
+// ældre varer uden felterne klassificeres ud fra kategori og navn.
+// ============================================================
+export const STOCK_SECTIONS = [
+  { id: "mad", name: "Mad" },
+  { id: "drikke", name: "Drikke" },
+  { id: "udstyr", name: "Udstyr" },
+];
+
+export const FOOD_GROUPS = [
+  { id: "konserves", name: "Konserves" },
+  { id: "toervarer", name: "Tørvarer" },
+  { id: "frugt", name: "Frugt og grønt" },
+  { id: "koed", name: "Kød og fisk" },
+  { id: "mejeri", name: "Mejeri" },
+  { id: "snacks", name: "Snacks" },
+  { id: "andet", name: "Andet" },
+];
+
+const DRINK_WORDS = /pepsi|cola|sodavand|^(?!.*\bi vand\b).*\bvand\b|juice|saft|\bøl\b|cider|energidrik|sportsdrik|iste|lemonade|limonade|danskvand|mineralvand|kildevand|fanta|sprite|faxe|squash/i;
+const DRINK_TAGS = /beverage|drikke|sodas|waters|juices|drink/i;
+const WATER_WORDS = /kildevand|mineralvand|drikkevand|danskvand|naturligt mineralvand/i;
+const WATER_TAGS = /\bwaters\b|en:waters|mineral-water|spring-water/i;
+
+const GROUP_RULES = [
+  ["konserves", /konserves|dåse|daase|hakkede tomater|tomatpur|baked beans|tun i|makrel i|canned/i, /canned|konserves/i],
+  ["koed", /kød|koed|fisk|pølse|poelse|bacon|skinke|leverpostej|makrel|tun\b|laks|sild|kylling|okse|svin/i, /meats|fishes|seafood/i],
+  ["mejeri", /mælk|maelk|ost\b|smør|smoer|yoghurt|skyr|fløde|floede|mælkepulver/i, /dairies|milks|cheeses/i],
+  ["frugt", /frugt|grønt|groent|bær|baer|rosin|tomat|majs|ært|aert|bønne|boenne|grøntsag/i, /fruits|vegetables/i],
+  ["snacks", /snack|chips|kiks|chokolade|slik|nød|noed|müslibar|muslibar|proteinbar|bolsje/i, /snacks|chocolates|biscuits/i],
+  ["toervarer", /pasta|ris\b|mel\b|gryn|havre|knækbrød|knaekbroed|rugbrød|mysli|müsli|linser|bønner tør|sukker|salt|kaffe|te\b|pulver|nudler|couscous|bulgur/i, /pastas|rices|cereals|flours/i],
+];
+
+export function isWaterProduct(name, tags) {
+  return WATER_WORDS.test(String(name || "")) || WATER_TAGS.test(String(tags || ""));
+}
+
+export function classifyStockItem(item) {
+  const it = item || {};
+  const name = String(it.name || "");
+  const tags = Array.isArray(it.offTags) ? it.offTags.join(" ") : String(it.offTags || "");
+  let section = it.stockSection;
+  if (!STOCK_SECTIONS.some((s) => s.id === section)) {
+    if (it.category === "vand") section = "drikke";
+    else if (it.category === "mad" || !it.category) {
+      section = DRINK_WORDS.test(name) || DRINK_TAGS.test(tags) ? "drikke" : "mad";
+    } else section = "udstyr";
+  }
+  let group = "";
+  if (section === "mad") {
+    group = FOOD_GROUPS.some((g) => g.id === it.foodGroup) ? it.foodGroup : "";
+    if (!group) {
+      const hit = GROUP_RULES.find(([, nameRe, tagRe]) => nameRe.test(name) || tagRe.test(tags));
+      group = hit ? hit[0] : "andet";
+    }
+  }
+  return { section, group };
+}
+
+export function suggestStockPlacement(found) {
+  const name = String(found?.name || "");
+  const tags = Array.isArray(found?.categoriesTags) ? found.categoriesTags.join(" ") : String(found?.categoriesTags || "");
+  if (isWaterProduct(name, tags)) return { category: "vand", checklistId: "vand_drikkevand", stockSection: "drikke", foodGroup: "" };
+  if (DRINK_TAGS.test(tags) || DRINK_WORDS.test(name)) return { category: "mad", checklistId: "", stockSection: "drikke", foodGroup: "" };
+  const probe = classifyStockItem({ name, category: "mad", offTags: tags });
+  return { category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: probe.group };
+}
+
+function expirySortKey(item) {
+  return item && item.expiryDate && parseDateISO(item.expiryDate) ? item.expiryDate : "9999-12-31";
+}
+
+export function sortByExpiry(items) {
+  return [...(items || [])].sort((a, b) => expirySortKey(a).localeCompare(expirySortKey(b)) || String(a.name || "").localeCompare(String(b.name || ""), "da"));
+}
+
+export function getStockView(inventory, section, group = "alle") {
+  const live = (inventory || []).filter((it) => (Number(it.count) || 0) > 0);
+  const inSection = live.filter((it) => classifyStockItem(it).section === section);
+  const counts = {};
+  if (section === "mad") {
+    counts.alle = inSection.length;
+    for (const g of FOOD_GROUPS) counts[g.id] = 0;
+    for (const it of inSection) counts[classifyStockItem(it).group] += 1;
+  }
+  const items = section === "mad" && group !== "alle"
+    ? inSection.filter((it) => classifyStockItem(it).group === group)
+    : inSection;
+  return { items: sortByExpiry(items), counts, sectionCount: inSection.length };
+}
+
+export function getSoonExpiring(inventory, nowDate = new Date(), windowDays = 30) {
+  const watch = getExpiryWatch(inventory, nowDate, windowDays);
+  return [...watch.expired, ...watch.expiringSoon];
+}
+
+export function buildPlanCards(plan) {
+  const cards = [];
+  const phases = [
+    ["Gør nu", plan?.now || [], true],
+    ["Den første time", plan?.firstHour || [], false],
+    ["De første 3 døgn", plan?.threeDays || [], false],
+  ];
+  for (const [label, steps, urgent] of phases) {
+    steps.forEach((text, i) => cards.push({ kind: "step", phase: label, urgent, text, index: i + 1, total: steps.length }));
+  }
+  cards.push({ kind: "udstyr", phase: "Udstyr", urgent: false });
+  return cards;
+}
