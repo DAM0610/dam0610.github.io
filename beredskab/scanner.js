@@ -150,12 +150,40 @@ function installPlayGuard() {
   };
 }
 
-function cameraConstraints() {
-  return {
-    facingMode: { ideal: "environment" },
-    width: { ideal: 1280 },
-    height: { ideal: 720 },
-  };
+let preferredBackCameraId = null;
+
+// Vælg telefonens hovedkamera bag (ikke tele/zoom-linse). På Android hedder det typisk "camera2 0, facing back".
+async function pickBackCamera() {
+  if (preferredBackCameraId || !navigator.mediaDevices?.enumerateDevices) return preferredBackCameraId;
+  try {
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const labelled = devices.filter((d) => d.label);
+    if (!labelled.length) return null;
+    const back = labelled.filter((d) => /back|rear|bag|environment|facing back/i.test(d.label));
+    const pool = back.length ? back : labelled;
+    const main = pool.find((d) => /camera2 0\b|camera 0\b/i.test(d.label))
+      || pool.find((d) => !/tele|zoom|ultra|wide|macro/i.test(d.label))
+      || pool[0];
+    preferredBackCameraId = main?.deviceId || null;
+  } catch {
+    preferredBackCameraId = null;
+  }
+  return preferredBackCameraId;
+}
+
+function cameraConstraints(deviceId) {
+  const base = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  return deviceId ? { ...base, deviceId: { exact: deviceId } } : { ...base, facingMode: { ideal: "environment" } };
+}
+
+async function openCamera() {
+  const id = await pickBackCamera();
+  try {
+    return await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(id), audio: false });
+  } catch {
+    preferredBackCameraId = null;
+    return navigator.mediaDevices.getUserMedia({ video: cameraConstraints(null), audio: false });
+  }
 }
 
 async function resetCameraZoom(stream) {
@@ -202,10 +230,16 @@ export class CameraBarcodeScanner {
         if (wanted.length > 0) {
           this.onStatus("Starter kamera (indbygget scanner)...");
           const detector = new window.BarcodeDetector({ formats: wanted });
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: cameraConstraints(),
-            audio: false,
-          });
+          let stream = await openCamera();
+          // Første gang kendes kameranavne først efter tilladelse: vælg hovedkameraet og åbn igen hvis nødvendigt.
+          if (!preferredBackCameraId) {
+            const id = await pickBackCamera();
+            const current = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+            if (id && current && id !== current) {
+              stream.getTracks().forEach((t) => t.stop());
+              stream = await openCamera();
+            }
+          }
           if (!this.running) {
             stream.getTracks().forEach((track) => track.stop());
             return;
@@ -261,7 +295,7 @@ export class CameraBarcodeScanner {
         this.html5Qr = qr;
         await qr.start(
           { facingMode: "environment" },
-          { fps: 10, videoConstraints: cameraConstraints() },
+          { fps: 10, videoConstraints: cameraConstraints(await pickBackCamera()) },
           (decodedText) => {
             if (!this.running) return;
             this.stop();

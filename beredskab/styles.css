@@ -1485,3 +1485,14 @@ html { overscroll-behavior-x: none; }
   border-radius: 12px;
   pointer-events: none;
 }
+
+/* v14: vis hele kamerabilledet (ingen beskæring der ligner zoom) */
+.scanner-box { min-height: 0; display: block; background: #000; }
+.scanner-box .scanner-video {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: auto;
+  max-height: 60vh;
+  object-fit: contain;
+}
