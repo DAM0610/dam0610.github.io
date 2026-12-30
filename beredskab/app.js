@@ -752,6 +752,10 @@ function bindStockRows(root) {
   });
 }
 
+function daysOneDecimal(value) {
+  return (Number(value) || 0).toLocaleString("da-DK", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 function nutritionNumber(value) {
   if (value === null || value === undefined || value === "") return "—";
   return Number(value).toLocaleString("da-DK", { maximumFractionDigits: 1 });
@@ -774,11 +778,11 @@ function openNutritionDetails(kind) {
   const people = persons === 1 ? "1 person" : nutritionNumber(persons) + " personer";
   if (kind === "vand") {
     const waterDays = totals.waterLiters / (persons * 3);
-    openModal("Vand", `
+    openModal("Væske", `
       <div class="nutrition-detail">
         <p class="nutrition-detail-main"><strong class="tnum">${esc(nutritionNumber(totals.waterLiters))}</strong> liter i alt</p>
         <p>Mål: ${esc(nutritionNumber(totals.waterTargetL))} liter til ${esc(days)} døgn for ${esc(people)}.</p>
-        <p>Rækker til cirka ${esc(nutritionNumber(waterDays))} døgn.</p>
+        <p>Rækker til ${esc(daysOneDecimal(waterDays))} døgn ved 3 L pr. person pr. døgn.</p>
         <p class="nutrition-note">Udløbne varer tæller ikke med.</p>
       </div>`);
     return;
@@ -818,14 +822,14 @@ function renderForraad() {
         <button type="button" class="txt-btn pantry-shop" id="btn-open-indkoeb">Indkøbsliste</button>
       </header>
       ${view.total ? `
-        <section class="glass pantry-status" aria-label="Mad og vand i alt">
-          <button type="button" data-nutrition-detail="mad" aria-label="Mad ${esc(nutritionNumber(totals.foodDays))} af ${esc(days)} døgn. Se næring">
+        <section class="glass pantry-status" aria-label="Mad og væske i alt">
+          <button type="button" data-nutrition-detail="mad" aria-label="Mad ${esc(daysOneDecimal(totals.foodDays))} af ${esc(days)} døgn. Se næring">
             <span class="pantry-label">Mad</span>
-            <span class="pantry-value"><strong class="tnum">${esc(nutritionNumber(totals.foodDays))}</strong><span>af ${esc(days)} døgn</span></span>
+            <span class="pantry-value"><strong class="tnum">${esc(daysOneDecimal(totals.foodDays))}</strong><span>af ${esc(days)} døgn</span></span>
           </button>
-          <button type="button" data-nutrition-detail="vand" aria-label="Vand ${esc(nutritionNumber(totals.waterLiters))} af ${esc(nutritionNumber(totals.waterTargetL))} L. Se vand">
-            <span class="pantry-label">Vand</span>
-            <span class="pantry-value"><strong class="tnum">${esc(nutritionNumber(totals.waterLiters))}</strong><span>af ${esc(nutritionNumber(totals.waterTargetL))} L</span></span>
+          <button type="button" data-nutrition-detail="vand" aria-label="Væske ${esc(daysOneDecimal(totals.waterLiters / (Math.max(1, Number(settings.persons) || 1) * 3)))} af ${esc(days)} døgn. Se væske">
+            <span class="pantry-label">Væske</span>
+            <span class="pantry-value"><strong class="tnum">${esc(daysOneDecimal(totals.waterLiters / (Math.max(1, Number(settings.persons) || 1) * 3)))}</strong><span>af ${esc(days)} døgn</span></span>
           </button>
         </section>
         ${scan}

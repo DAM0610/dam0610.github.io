@@ -79,15 +79,17 @@ export function computeStockTotals(inventory, settings, days, nowDate = new Date
     const amount = Math.max(0, Number(item.amount) || 0);
     const unit = item.unit || "stk";
 
+    if (classifyStockItem(item).section === "drikke") waterLiters += fluidLitersForItem(item) * count;
+
     if (hasKcal(item) || (isDrinkingWater(item) && volumeLiters(item) === null)) {
       const place = classifyStockItem(item);
-      if (place.section === "drikke" && isDrinkingWater(item)) waterLiters += waterLitersForItem(item) * count;
+      if (place.section === "drikke" && isDrinkingWater(item)) { /* Væske er talt ovenfor. */ }
       else if (place.section !== "udstyr") {
         foodKcal += itemKcal(item) * count;
         if (item.kcalSource !== "OFF") foodUsesEstimate = true;
       }
-    } else if (isDrinkingWater(item)) {
-      waterLiters += waterLitersForItem(item) * count;
+    } else if (classifyStockItem(item).section === "drikke" || isDrinkingWater(item)) {
+      // Væske er talt ovenfor.
     } else if ((item.category === "vand" || item.checklistId === "vand_drikkevand")) {
       if (unit === "L") waterLiters += amount * count;
       else if (unit === "ml") waterLiters += (amount / 1000) * count;
@@ -239,7 +241,7 @@ export function buildShoppingList(inventory, manualChecks, shoppingExtra, settin
     let label = gap.title;
     if (gap.kind === "water") {
       const missingL = Math.max(0, Number((evaluation.totals.waterTargetL - evaluation.totals.waterLiters).toFixed(1)));
-      label = `Drikkevand — mangler ${formatDa(missingL)} L`;
+      label = `Væske — mangler ${formatDa(missingL)} L`;
     } else if (gap.kind === "food") {
       const missingDays = Math.max(0, Number((days - evaluation.totals.foodDays).toFixed(1)));
       label = `Langtidsholdbar mad — mangler ca. ${formatDa(missingDays)} døgn`;
@@ -370,7 +372,7 @@ export function getRegionEmergencyInfo(regionId) {
 }
 
 const NEXT_STEP_COPY = {
-  vand_drikkevand: { title: "Skaf mere drikkevand", reason: "3 liter pr. person pr. døgn" },
+  vand_drikkevand: { title: "Skaf mere væske", reason: "3 liter pr. person pr. døgn" },
   mad_lager: { title: "Fyld op med mad", reason: "Langtidsholdbar mad uden køl" },
   komm_radio: { title: "Køb en FM-radio", reason: "Officielle meldinger uden internet" },
   medicin_foerstehjaelp: { title: "Skaf førstehjælpskasse", reason: "Plastre, forbindinger og desinfektion" },
@@ -437,7 +439,7 @@ export function getForraadAreas(inventory, manualChecks, settings, days, nowDate
   }
 
   const areaDefs = [
-    { id: "vand", name: "Vand" },
+    { id: "vand", name: "Væske" },
     { id: "mad", name: "Mad" },
     { id: "varme", name: "Varme" },
     { id: "stroem", name: "Lys og strøm" },
@@ -833,7 +835,18 @@ function volumeLiters(item) {
   if (item.unit === "L") return amount;
   if (item.unit === "ml") return amount / 1000;
   if (item.unit === "cl") return amount / 100;
+  if (item.unit === "dl") return amount / 10;
   return null;
+}
+
+export function fluidLitersForItem(item) {
+  if (classifyStockItem(item).section !== "drikke") return 0;
+  const v = volumeLiters(item);
+  if (v !== null) return v;
+  if (numeric(item.packageMl) > 0) return numeric(item.packageMl) / 1000;
+  const parsed = parseProductQuantity({ quantity: String(item.name || "") });
+  if (parsed && parsed.liquid) return parsed.base / 1000;
+  return isDrinkingWater(item) ? KCAL_ESTIMATES.vandLiter : 0;
 }
 
 export function waterLitersForItem(item) {
@@ -879,7 +892,7 @@ export function nutritionSummary(item) {
   const count = Math.max(0, Number(item?.count) || 0);
   if (isDrinkingWater(item)) {
     const days = waterLitersForItem(item) * count / ESTIMATES_WATER;
-    return "≈ " + formatDa(Number(days.toFixed(1))) + " døgn vand for 1 person";
+    return "≈ " + formatDa(Number(days.toFixed(1))) + " døgn væske for 1 person";
   }
   const kcal = itemKcal(item) * count;
   if (classifyStockItem(item).section === "drikke" && kcal === 0) return "Tæller kun som drikke";

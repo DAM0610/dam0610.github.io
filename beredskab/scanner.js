@@ -150,6 +150,34 @@ function installPlayGuard() {
   };
 }
 
+function cameraConstraints() {
+  return {
+    facingMode: { ideal: "environment" },
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+  };
+}
+
+async function resetCameraZoom(stream) {
+  const track = stream?.getVideoTracks?.()[0];
+  if (!track || typeof track.getCapabilities !== "function") return;
+  try {
+    const caps = track.getCapabilities();
+    if (caps?.zoom && Number.isFinite(caps.zoom.min)) {
+      await track.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] });
+    }
+  } catch {
+    // Scanning fortsætter, hvis kameraet ikke tillader ændring af zoom.
+  }
+}
+
+function addScannerFrame(container) {
+  const frame = document.createElement("div");
+  frame.className = "scanner-frame";
+  frame.setAttribute("aria-hidden", "true");
+  container.appendChild(frame);
+}
+
 export class CameraBarcodeScanner {
   constructor(containerEl, onDetected, onStatus) {
     this.containerEl = containerEl;
@@ -175,10 +203,16 @@ export class CameraBarcodeScanner {
           this.onStatus("Starter kamera (indbygget scanner)...");
           const detector = new window.BarcodeDetector({ formats: wanted });
           const stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: "environment" } },
+            video: cameraConstraints(),
             audio: false,
           });
+          if (!this.running) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
           this.stream = stream;
+          await resetCameraZoom(stream);
+          if (!this.running) return;
           this.containerEl.innerHTML = "";
           const video = document.createElement("video");
           video.setAttribute("playsinline", "true");
@@ -186,6 +220,7 @@ export class CameraBarcodeScanner {
           video.srcObject = stream;
           video.className = "scanner-video";
           this.containerEl.appendChild(video);
+          addScannerFrame(this.containerEl);
           await video.play().catch(() => {});
           this.onStatus("Hold stregkoden roligt i rammen.");
 
@@ -226,7 +261,7 @@ export class CameraBarcodeScanner {
         this.html5Qr = qr;
         await qr.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 240, height: 120 } },
+          { fps: 10, videoConstraints: cameraConstraints() },
           (decodedText) => {
             if (!this.running) return;
             this.stop();
@@ -234,6 +269,10 @@ export class CameraBarcodeScanner {
           },
           () => {}
         );
+        if (!this.running) return;
+        div.classList.add("scanner-fallback");
+        await resetCameraZoom(div.querySelector("video")?.srcObject);
+        if (this.running) addScannerFrame(div);
         this.onStatus("Hold stregkoden roligt i rammen.");
         return;
       } catch (err) {

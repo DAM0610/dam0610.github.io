@@ -1449,3 +1449,39 @@ html { overscroll-behavior-x: none; }
 .nutrition-table input { min-height: 42px; padding: 6px 8px; text-align: right; border-radius: 10px; font-size: 16px; }
 .nutrition-table input::placeholder { color: var(--text-soft); opacity: 1; }
 .nutrition-field .nutrition-detail, .nutrition-field > p { margin-top: 4px; }
+
+/* ---------- v13: væske og kamera uden unødig zoom ---------- */
+.pantry-status > button { grid-template-columns: 64px minmax(0, 1fr); }
+.scanner-box { position: relative; min-height: clamp(280px, 46vh, 400px); display: flex; align-items: center; justify-content: center; }
+.scanner-box .scanner-video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: none;
+}
+#html5qr-reader-inner { position: relative; width: 100%; min-width: 0; }
+#html5qr-reader-inner video {
+  display: block;
+  position: relative;
+  width: 100% !important;
+  height: auto !important;
+  max-height: 55vh;
+  object-fit: contain !important;
+  transform: none !important;
+}
+.scanner-frame {
+  position: absolute;
+  z-index: 2;
+  left: 10%;
+  right: 10%;
+  top: 0;
+  bottom: 0;
+  height: 35%;
+  margin: auto 0;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 12px;
+  pointer-events: none;
+}

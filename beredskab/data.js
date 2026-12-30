@@ -160,7 +160,7 @@ export const CHECKLIST_ITEMS = [
   {
     id: "vand_drikkevand",
     category: "vand",
-    title: "Drikkevand (3 liter pr. person pr. døgn)",
+    title: "Væske (3 liter pr. person pr. døgn)",
     detail: "Opbevares køligt og mørkt i lukkede, fødevaregodkendte beholdere eller flasker. Udskiftes løbende.",
     source: "Forberedt på kriser (2026), s. 4 og 6",
     kind: "water",
