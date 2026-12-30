@@ -1258,31 +1258,36 @@ function renderPlanCards() {
 // ============================================================
 // TAB 4: KONTAKTER
 // ============================================================
-function sirenGraphic(kind) {
-  // Egen illustration af signalmønsteret (ikke pjecens billede).
-  const stroke = "rgba(255,255,255,0.92)";
-  let shapes = "";
-  if (kind === 0) {
-    // Søg indenfor: tonen stiger hurtigt og falder langsomt, gentages fire gange.
-    for (let i = 0; i < 4; i++) {
-      const x = 8 + i * 76;
-      shapes += `<path d="M${x} 62 L${x + 14} 12 Q${x + 40} 30 ${x + 66} 62 Z" fill="rgba(255,210,168,0.85)"/>`;
-    }
-  } else if (kind === 1) {
-    // Luftalarm: hurtigt faldende toner på ca. ét sekund hver.
-    for (let i = 0; i < 18; i++) {
-      const x = 8 + i * 17;
-      shapes += `<path d="M${x} 12 Q${x + 6} 30 ${x + 13} 62 L${x + 13} 62 L${x} 62 Z" fill="rgba(255,180,172,0.88)"/>`;
-    }
-  } else {
-    // Afvarsling: én lang, ensartet tone.
-    shapes = `<path d="M8 62 L8 22 L304 22 L304 62 Z" fill="rgba(185,224,194,0.85)"/>`;
+const SIREN_GRAPHICS = [
+  {
+    "h": 24.39,
+    "d": "M 0 24.39 L 8.76 5.02 C 10.19 1.85 13.07 0 16.08 0.3 L 42.99 3.01 C 53.82 4.11 63.19 12.39 67.18 24.39 Z",
+    "count": 4,
+    "step": 84.276
+  },
+  {
+    "h": 24.12,
+    "d": "M 7.63 23.47 C 4.44 19.57 5.1 3.42 0 0 L 0 24.12 L 7.51 24.12 C 7.71 24.12 7.79 23.67 7.63 23.47 Z",
+    "count": 40,
+    "step": 8.0054
+  },
+  {
+    "h": 24.11,
+    "d": "M 291.6 0 L 16.41 0 C 6.03 0 3.34 19.57 0.16 23.47 C 0 23.67 0.08 24.11 0.28 24.11 L 320 24.11 C 320 24.11 310.89 0 291.6 0 Z"
   }
-  return `<svg class="siren-graf" viewBox="0 0 320 78" role="img" aria-label="Signalmønster" focusable="false">
-    <line x1="4" y1="62" x2="316" y2="62" stroke="${stroke}" stroke-opacity="0.35" stroke-width="1.5"/>
-    ${shapes}
-    <text x="6" y="75" fill="rgba(255,255,255,0.6)" font-size="9">0 sek</text>
-    <text x="314" y="75" text-anchor="end" fill="rgba(255,255,255,0.6)" font-size="9">45 sek</text>
+];
+
+function sirenGraphic(kind) {
+  // Signalmønstre gengivet efter "Forberedt på kriser", s. 15.
+  const graphic = SIREN_GRAPHICS[kind] || SIREN_GRAPHICS[0];
+  const count = graphic.count || 1;
+  let shapes = "";
+  for (let i = 0; i < count; i++) {
+    const x = Number((i * (graphic.step || 0)).toFixed(2));
+    shapes += `<path d="${graphic.d}" transform="translate(${x} 0)"/>`;
+  }
+  return `<svg class="siren-graf" viewBox="0 0 320 ${graphic.h}" role="img" aria-label="Signalmønster" focusable="false">
+    <g fill="#F5A057">${shapes}</g>
   </svg>`;
 }
 

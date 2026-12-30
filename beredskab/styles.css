@@ -1166,7 +1166,7 @@ a {
 
 .siren-item { padding: 12px 0; border-top: 1px solid rgba(255, 255, 255, 0.10); }
 .siren-item:first-child { border-top: 0; }
-.siren-graf { display: block; width: 100%; height: auto; margin: 8px 0 6px; }
+.siren-graf { display: block; width: 100%; height: auto; margin: 14px 0 12px; }
 .links-more { margin-top: 8px; }
 .links-more summary { min-height: 44px; display: flex; align-items: center; font-size: 15px; font-weight: 600; color: rgba(255, 255, 255, 0.82); cursor: pointer; }
 .small-check { font-size: 14px; }
@@ -1334,7 +1334,7 @@ a {
 .place-title, .place-sub { display: block; overflow-wrap: anywhere; }
 .guide-text { margin: 0; font-size: 15px; line-height: 1.45; }
 .g-list.list-first { margin-top: 0; }
-.siren-graf { max-height: 64px; }
+
 #radio-section .fm-table { font-size: 15px; margin-top: 8px; }
 #radio-section .fm-table td { padding: 14px 0; }
 #radio-section .fm-table th { padding: 8px 0; }
