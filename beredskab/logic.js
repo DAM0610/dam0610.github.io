@@ -1,5 +1,5 @@
 // Ren forretningslogik (bruges både i browseren og i Node-tests)
-import { CHECKLIST_ITEMS, ESTIMATES, REGIONS } from "./data.js";
+import { CHECKLIST_ITEMS, ESTIMATES, REGIONS, KCAL_ESTIMATES, KNOWN_BARCODES } from "./data.js";
 
 export function getRegionById(regionId) {
   return REGIONS.find((r) => r.id === regionId) || REGIONS[0];
@@ -79,12 +79,27 @@ export function computeStockTotals(inventory, settings, days, nowDate = new Date
     const amount = Math.max(0, Number(item.amount) || 0);
     const unit = item.unit || "stk";
 
-    if (item.category === "vand" || item.checklistId === "vand_drikkevand") {
+    if (hasKcal(item) || (isDrinkingWater(item) && volumeLiters(item) === null)) {
+      const place = classifyStockItem(item);
+      if (place.section === "drikke" && isDrinkingWater(item)) waterLiters += waterLitersForItem(item) * count;
+      else if (place.section !== "udstyr") {
+        foodKcal += itemKcal(item) * count;
+        if (item.kcalSource !== "OFF") foodUsesEstimate = true;
+      }
+    } else if (isDrinkingWater(item)) {
+      waterLiters += waterLitersForItem(item) * count;
+    } else if ((item.category === "vand" || item.checklistId === "vand_drikkevand")) {
       if (unit === "L") waterLiters += amount * count;
       else if (unit === "ml") waterLiters += (amount / 1000) * count;
     }
 
-    if (item.category === "mad" || item.checklistId === "mad_lager") {
+    const calculated = hasKcal(item) || (isDrinkingWater(item) && volumeLiters(item) === null);
+    if (calculated || isDrinkingWater(item)) {
+      // Allerede medregnet ovenfor.
+    } else if (classifyStockItem(item).section === "drikke") {
+      // Gemte ældre drikkevarer klassificeres uden at ændre deres øvrige felter.
+      if (item.unit === "kcal") foodKcal += amount * count;
+    } else if (item.category === "mad" || item.checklistId === "mad_lager") {
       if (unit === "kcal") {
         foodKcal += amount * count;
         foodUsesEstimate = true;
@@ -95,6 +110,9 @@ export function computeStockTotals(inventory, settings, days, nowDate = new Date
         foodUsesEstimate = true;
       } else if (unit === "kg") {
         foodDaysDirect += ((amount * count) / 1.2) / persons;
+        foodUsesEstimate = true;
+      } else {
+        foodKcal += estimateItemKcal(item) * count;
         foodUsesEstimate = true;
       }
     }
@@ -543,7 +561,8 @@ export function classifyStockItem(item) {
   const tags = Array.isArray(it.offTags) ? it.offTags.join(" ") : String(it.offTags || "");
   let section = it.stockSection;
   if (!STOCK_SECTIONS.some((s) => s.id === section)) {
-    if (it.category === "vand") section = "drikke";
+    if (it.checklistId === "mad_tilberedning") section = "udstyr";
+    else if (it.category === "vand") section = "drikke";
     else if (it.category === "mad" || !it.category) {
       section = DRINK_WORDS.test(name) || DRINK_TAGS.test(tags) ? "drikke" : "mad";
     } else section = "udstyr";
@@ -560,9 +579,18 @@ export function classifyStockItem(item) {
 }
 
 export function suggestStockPlacement(found) {
+  // Gemte opslag bevarer den placering, brugeren eller det forrige opslag valgte.
+  if (found && STOCK_SECTIONS.some((s) => s.id === found.stockSection)) {
+    return {
+      category: found.category || (found.stockSection === "udstyr" ? "stroem" : "mad"),
+      checklistId: found.checklistId || "",
+      stockSection: found.stockSection,
+      foodGroup: found.stockSection === "mad" ? (found.foodGroup || "") : "",
+    };
+  }
   const name = String(found?.name || "");
   const tags = Array.isArray(found?.categoriesTags) ? found.categoriesTags.join(" ") : String(found?.categoriesTags || "");
-  if (isWaterProduct(name, tags)) return { category: "vand", checklistId: "vand_drikkevand", stockSection: "drikke", foodGroup: "" };
+  if (isWaterProduct(name, tags) || isPlainWater(name)) return { category: "vand", checklistId: "vand_drikkevand", stockSection: "drikke", foodGroup: "" };
   if (DRINK_TAGS.test(tags) || DRINK_WORDS.test(name)) return { category: "mad", checklistId: "", stockSection: "drikke", foodGroup: "" };
   const probe = classifyStockItem({ name, category: "mad", offTags: tags });
   return { category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: probe.group };
@@ -662,3 +690,216 @@ export function getStockOverview(inventory, options = {}) {
     : (sorted.length ? [{ id: sort, name: sort === "navn" ? "Navn" : "Udløbsdato", items: sorted }] : []);
   return { items: sorted, groups, total: live.length };
 }
+
+// ============================================================
+// v10: mad og drikke i én liste samt automatisk beregning af kcal
+// ============================================================
+export const PRODUCT_FILTERS = [
+  { id: "konserves", name: "Konserves" },
+  { id: "toervarer", name: "Tørvarer" },
+  { id: "friskt", name: "Friskt" },
+  { id: "snacks", name: "Snacks" },
+  { id: "drikke", name: "Drikke" },
+  { id: "andet", name: "Andet" },
+];
+
+function numeric(value) {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "string") value = value.trim().replace(",", ".");
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function normalizedGrams(value, unit) {
+  const n = numeric(value);
+  if (n === null || n <= 0) return null;
+  switch (String(unit || "g").toLowerCase()) {
+    case "g": case "gr": case "ml": return n;
+    case "kg": case "l": return n * 1000;
+    case "cl": return n * 10;
+    case "dl": return n * 100;
+    default: return null;
+  }
+}
+
+export function parseProductQuantity(p) {
+  if (!p) return null;
+  const rawUnit = String(p.product_quantity_unit || "g").toLowerCase();
+  const direct = normalizedGrams(p.product_quantity, rawUnit);
+  if (direct !== null) return { base: direct, liquid: ["ml", "cl", "dl", "l"].includes(rawUnit) };
+
+  const q = String(p.quantity || "").toLowerCase().replace(/,/g, ".");
+  const multi = q.match(/(\d+)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(kg|gr|g|ml|cl|dl|l)(?![a-z])/i);
+  if (multi) {
+    const base = normalizedGrams(multi[2], multi[3]);
+    if (base !== null) return { base: base * Number(multi[1]), liquid: ["ml", "cl", "dl", "l"].includes(multi[3]) };
+  }
+  const rev = q.match(/(\d+(?:\.\d+)?)\s*(kg|gr|g|ml|cl|dl|l)\s*[x×*]\s*(\d+)/i);
+  if (rev) {
+    const base = normalizedGrams(rev[1], rev[2]);
+    if (base !== null) return { base: base * Number(rev[3]), liquid: ["ml", "cl", "dl", "l"].includes(rev[2]) };
+  }
+  const single = q.match(/(\d+(?:\.\d+)?)\s*(kg|gr|g|ml|cl|dl|l)(?![a-z])/i);
+  if (single) {
+    const base = normalizedGrams(single[1], single[2]);
+    if (base !== null) return { base, liquid: ["ml", "cl", "dl", "l"].includes(single[2]) };
+  }
+  return null;
+}
+
+export function kcalFromOFF(p) {
+  if (!p) return null;
+  const n = p.nutriments || {};
+  const serving = numeric(n["energy-kcal_serving"]);
+  let per100 = numeric(n["energy-kcal_100g"]);
+  // Nogle produkter registrerer kcal pr. 100 som 0-standard; brug servering hvis den har værdi.
+  if (per100 === 0 && serving !== null && serving > 0) per100 = null;
+  const pack = parseProductQuantity(p);
+
+  if (per100 !== null && pack) return Math.round(per100 * pack.base / 100);
+  if (serving !== null) {
+    const servingQty = numeric(p.serving_quantity);
+    if (pack && servingQty && servingQty > 0) return Math.round(serving * pack.base / servingQty);
+    const servings = numeric(p.servings_per_pack || n["servings_per_pack"]);
+    if (servings && servings > 0) return Math.round(serving * servings);
+    return Math.round(serving);
+  }
+  return null;
+}
+
+const ZERO_DRINK = /pepsi\s*max|coca[-\s]?cola\s*(zero|light)|\bcoke\s*zero\b|\bzero\b|\blight\s*(cola|sodavand)|sukkerfri|sugar[-\s]?free|diet\s*(cola|coke|pepsi)/i;
+
+export function knownBarcodeProduct(barcode) {
+  const k = KNOWN_BARCODES[String(barcode || "")];
+  if (!k) return null;
+  return { barcode: String(barcode), ...k, photo: null, imageUrl: "", source: "Lokal vareliste" };
+}
+
+export function isDrinkingWater(item) {
+  const it = item || {};
+  if (classifyStockItem(it).section !== "drikke") return false;
+  const name = String(it.name || "");
+  if (/pepsi|cola|sodavand|juice|saft|fanta|sprite|tonica|tonic/i.test(name)) return false;
+  if (it.category === "vand" || it.checklistId === "vand_drikkevand") return true;
+  const tags = Array.isArray(it.offTags) ? it.offTags.join(" ") : String(it.offTags || "");
+  return isWaterProduct(name, tags) || /^\s*(vand|water|postevand|hanevand)(\s|$)/i.test(name);
+}
+
+export function productFilterId(item) {
+  const p = classifyStockItem(item);
+  if (p.section === "udstyr") return "";
+  if (p.section === "drikke") return "drikke";
+  if (["frugt", "koed", "mejeri"].includes(p.group)) return "friskt";
+  return PRODUCT_FILTERS.some((f) => f.id === p.group) ? p.group : "andet";
+}
+
+export function getFoodStock(inventory, filter = "alle", query = "") {
+  const live = (inventory || []).filter((it) => (Number(it.count) || 0) > 0 && classifyStockItem(it).section !== "udstyr");
+  const filters = [{ id: "alle", name: "Alle" }, ...PRODUCT_FILTERS.filter((f) => live.some((it) => productFilterId(it) === f.id))];
+  const active = filters.some((f) => f.id === filter) ? filter : "alle";
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
+  const items = live.filter((it) => {
+    const f = productFilterId(it);
+    if (active !== "alle" && f !== active) return false;
+    if (!terms.length) return true;
+    const fname = PRODUCT_FILTERS.find((x) => x.id === f)?.name || "";
+    const hay = searchText([it.name, it.location, it.barcode, fname, getStockGroup(it).name].join(" "));
+    return terms.every((t) => hay.includes(t));
+  });
+  return { items: sortByExpiry(items), filters: live.length ? filters : [], active, total: live.length };
+}
+
+export function estimateItemKcal(item) {
+  const place = classifyStockItem(item);
+  if (place.section === "udstyr") return null;
+  if (place.section === "drikke") {
+    if (isDrinkingWater(item) || ZERO_DRINK.test(String(item.name || ""))) return 0;
+    if (item.barcode && KNOWN_BARCODES[item.barcode]) return KNOWN_BARCODES[item.barcode].kcalPerUnit;
+    const liters = volumeLiters(item);
+    if (liters !== null && liters > 0) return Math.round(KCAL_ESTIMATES.drikke * liters / 0.33);
+    return KCAL_ESTIMATES.drikke;
+  }
+  if (item.unit === "kcal" && numeric(item.amount) !== null) return numeric(item.amount);
+  if (item.unit === "doegn" && numeric(item.amount) !== null) return numeric(item.amount) * ESTIMATES.kcalPerPersonPerDay;
+  return KCAL_ESTIMATES[place.group] ?? KCAL_ESTIMATES.andet;
+}
+
+function volumeLiters(item) {
+  const amount = numeric(item?.amount) || 0;
+  if (amount <= 0) return null;
+  if (item.unit === "L") return amount;
+  if (item.unit === "ml") return amount / 1000;
+  if (item.unit === "cl") return amount / 100;
+  return null;
+}
+
+export function waterLitersForItem(item) {
+  if (!isDrinkingWater(item)) return 0;
+  const v = volumeLiters(item);
+  if (v !== null) return v;
+  if (numeric(item.packageMl) > 0) return numeric(item.packageMl) / 1000;
+  const parsed = parseProductQuantity({ quantity: String(item.name || "") });
+  if (parsed && parsed.liquid) return parsed.base / 1000;
+  return KCAL_ESTIMATES.vandLiter;
+}
+
+export function hasKcal(item) {
+  return item && item.kcalPerUnit !== null && item.kcalPerUnit !== undefined && item.kcalPerUnit !== "" && numeric(item.kcalPerUnit) !== null;
+}
+
+export function itemKcal(item) {
+  const place = classifyStockItem(item);
+  if (place.section === "udstyr" || isDrinkingWater(item)) return 0;
+  if (hasKcal(item)) return numeric(item.kcalPerUnit);
+  return estimateItemKcal(item) || 0;
+}
+
+export function migrateItemNutrition(item, cached = null) {
+  if (!item || classifyStockItem(item).section === "udstyr") return item;
+  let next = item;
+  const known = knownBarcodeProduct(item.barcode);
+  if (known && (!item.name || item.name === "Vare " + item.barcode)) {
+    next = { ...next, name: known.name, category: known.category, checklistId: known.checklistId, stockSection: known.stockSection, foodGroup: "" };
+  }
+  if (hasKcal(next)) return next;
+
+  if (cached && hasKcal(cached) && cached.kcalSource === "OFF") {
+    return { ...next, kcalPerUnit: numeric(cached.kcalPerUnit), kcalSource: "OFF" };
+  }
+  const explicit = classifyStockItem(next).section === "mad" && (next.unit === "kcal" || next.unit === "doegn") && numeric(next.amount) > 0;
+  let source = "skøn";
+  if (explicit) source = next.barcode && next.unit === "kcal" && Array.isArray(next.offTags) && next.offTags.length ? "OFF" : "manuel";
+  return { ...next, kcalPerUnit: estimateItemKcal(next), kcalSource: source };
+}
+
+export function nutritionSummary(item) {
+  const count = Math.max(0, Number(item?.count) || 0);
+  if (isDrinkingWater(item)) {
+    const days = waterLitersForItem(item) * count / ESTIMATES_WATER;
+    return "≈ " + formatDa(Number(days.toFixed(1))) + " døgn vand for 1 person";
+  }
+  const kcal = itemKcal(item) * count;
+  if (classifyStockItem(item).section === "drikke" && kcal === 0) return "Tæller kun som drikke";
+  return "≈ " + formatDa(Number((kcal / ESTIMATES.kcalPerPersonPerDay).toFixed(1))) + " døgn for 1 person";
+}
+
+const ESTIMATES_WATER = 3;
+
+export function expiryMark(item, now = new Date()) {
+  const d = daysUntilExpiry(item?.expiryDate, now);
+  if (d === null) return { text: "", warning: false, expired: false, cls: "" };
+  const date = formatShortDateDa(item.expiryDate);
+  if (d < 0) return { text: date, warning: true, expired: true, cls: "expired" };
+  if (d <= 30) return { text: date, warning: true, expired: false, cls: "soon" };
+  return { text: date, warning: false, expired: false, cls: "" };
+}
+
+export function getRenewalList(inventory, now = new Date()) {
+  const all = getSoonExpiring(inventory, now, 30).map((item) => ({
+    ...item,
+    renewalText: (item.daysLeft < 0 ? "udløb " : "udløber ") + formatShortDateDa(item.expiryDate),
+  }));
+  return { items: all.slice(0, 3), total: all.length, hasMore: all.length > 3 };
+}
+
+function isPlainWater(name) { return /^ *(vand|water|postevand|hanevand)( |$)/i.test(String(name ?? '')); }

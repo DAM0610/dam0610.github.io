@@ -1,3 +1,4 @@
+import { kcalFromOFF, parseProductQuantity } from "./logic.js";
 // Stregkodescanner (native BarcodeDetector med fallback til lokal vendor/html5-qrcode.min.js)
 // + Open Food Facts opslag + billedskalering til lokal lagring.
 
@@ -48,7 +49,7 @@ export async function lookupOpenFoodFacts(barcode, timeoutMs = LOOKUP_TIMEOUT_MS
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const res = await fetch(
-      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=product_name,product_name_da,brands,quantity,product_quantity,product_quantity_unit,nutriments,image_front_small_url,categories_tags`,
+      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=product_name,product_name_da,brands,quantity,product_quantity,product_quantity_unit,serving_quantity,serving_size,nutriments,image_front_small_url,categories_tags`,
       { signal: ctrl.signal }
     );
     clearTimeout(timer);
@@ -98,6 +99,14 @@ export async function lookupOpenFoodFacts(barcode, timeoutMs = LOOKUP_TIMEOUT_MS
       }
     }
 
+    const pack = parseProductQuantity(p);
+    const kcalPerUnit = kcalFromOFF(p);
+    if (pack) {
+      if (isWater || pack.liquid) { amount = Number((pack.base / 1000).toFixed(3)); unit = "L"; }
+      else if (pack.base >= 1000 && pack.base % 1000 === 0) { amount = pack.base / 1000; unit = "kg"; }
+      else { amount = pack.base; unit = "g"; }
+    }
+
     // Billedet hentes ikke her: formularen skal vises uden at vente på netværk.
     return {
       barcode: clean,
@@ -107,6 +116,9 @@ export async function lookupOpenFoodFacts(barcode, timeoutMs = LOOKUP_TIMEOUT_MS
       amount: amount || 1,
       unit,
       photo: null,
+      kcalPerUnit,
+      kcalSource: kcalPerUnit !== null ? 'OFF' : null,
+      packageMl: pack && pack.liquid ? pack.base : null,
       imageUrl: p.image_front_small_url || "",
       categoriesTags,
       source: "Open Food Facts",

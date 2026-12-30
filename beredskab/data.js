@@ -10,6 +10,38 @@ export const ESTIMATES = {
   cashPerPerson7Days: 500,   // Skøn for 7-døgns udvidet mål
 };
 
+// Skøn i kcal pr. stk./pakning, når Open Food Facts mangler næringsdata eller pakningsstørrelse.
+// Vand og sukkerfri sodavand anslås til 0 kcal. Andre drikke: ca. 140 kcal pr. 33 cl.
+// vandLiter er et skøn for én flaske vand, hvis vand er gemt uden angivet volumen.
+// Brugeren kan rette kcal under redigering af varen.
+export const KCAL_ESTIMATES = {
+  konserves: 400,
+  toervarer: 1500,
+  frugt: 300,
+  koed: 300,
+  mejeri: 300,
+  snacks: 500,
+  andet: 400,
+  drikke: 140,
+  vandLiter: 0.5,
+};
+
+// Stregkoder, som appen selv kender, hvis Open Food Facts ikke har produktet.
+export const KNOWN_BARCODES = {
+  "5741000126062": {
+    name: "Pepsi Max",
+    category: "mad",
+    checklistId: "",
+    stockSection: "drikke",
+    foodGroup: "",
+    amount: 1,
+    unit: "stk",
+    categoriesTags: ["en:beverages", "en:sodas"],
+    kcalPerUnit: 0,
+    kcalSource: "skøn",
+  },
+};
+
 export const REGIONS = [
   {
     id: "nordjylland",

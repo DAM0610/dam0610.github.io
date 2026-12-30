@@ -25,10 +25,24 @@ import {
   formatShortDateDa,
   FOOD_GROUPS,
   classifyStockItem,
+  isWaterProduct,
   suggestStockPlacement,
-  getStockView, getStockOverview, getStockGroup,
+  getStockGroup,
   getSoonExpiring,
   buildPlanCards,
+  getFoodStock,
+  productFilterId,
+  knownBarcodeProduct,
+  kcalFromOFF,
+  hasKcal,
+  itemKcal,
+  estimateItemKcal,
+  isDrinkingWater,
+  nutritionSummary,
+  expiryMark,
+  getRenewalList,
+  sortByExpiry,
+  migrateItemNutrition,
 } from "./logic.js";
 import {
   getAllState,
@@ -62,8 +76,8 @@ const ui = {
   regionMenuOpen: false,
   stockSection: "alt",
   stockQuery: "",
-  stockSort: "kategori",
-  soonOpen: false,
+  searchOpen: false,
+  openEquipAreas: [],
   crisisView: "oversigt",
   moreView: "oversigt",
   foodGroup: "alle",
@@ -143,6 +157,7 @@ const nav = {
 function navPage() {
   const p = { tab: ui.tab, sub: "" };
   if (ui.tab === "planer" && ui.crisisView === "plan") p.sub = "plan:" + ui.activePlanId;
+  else if (ui.tab === "planer" && ui.crisisView === "udstyr") p.sub = "udstyr";
   else if (ui.tab === "mere" && ui.moreView !== "oversigt") p.sub = ui.moreView;
   else if (ui.tab === "forraad" && ui.stockSection !== "alt") p.sub = ui.stockSection;
   return p;
@@ -252,13 +267,12 @@ function restoreNav(entry) {
     if (p.sub.startsWith("plan:")) {
       ui.crisisView = "plan";
       ui.activePlanId = p.sub.slice(5);
-    } else ui.crisisView = "oversigt";
+    } else if (p.sub === "udstyr") ui.crisisView = "udstyr";
+    else ui.crisisView = "oversigt";
   } else if (p.tab === "mere") {
     ui.moreView = p.sub || "oversigt";
   } else if (p.tab === "forraad") {
-    const next = p.sub || "alt";
-    if (ui.stockSection !== next) ui.foodGroup = "alle";
-    ui.stockSection = next;
+    ui.stockSection = "alt";
   }
   render();
   if (entry.modal) {
@@ -536,23 +550,19 @@ function renderHjem() {
       </section>
     `;
 
-  const hasterHtml = urgentItems.length > 0
+  const renewal = getRenewalList(inventory, new Date());
+  const hasterHtml = renewal.total > 0
     ? `
-      <section class="glass haster" aria-label="Varer der udløber snart">
+      <section class="glass haster" aria-label="Skal fornyes">
         <div class="haster-top">
-          <span class="lbl">Haster</span>
-          <span class="cnt">${urgentItems.length === 1 ? "1 vare udløber snart" : `${urgentItems.length} varer kræver opmærksomhed`}</span>
+          <span class="lbl">Skal fornyes</span>
         </div>
-        ${urgentItems.slice(0, 4).map((item) => {
-          const isExp = item.daysLeft < 0;
-          const dateLabel = isExp ? "Udløbet" : formatShortDateDa(item.expiryDate);
-          return `
-            <button type="button" class="hrow ${isExp ? "expired" : ""}" data-open-item="${esc(item.id)}">
-              <span class="k">${esc(item.name)}</span>
-              <span class="v">${esc(dateLabel)}</span>
-            </button>
-          `;
-        }).join("")}
+        ${renewal.items.map((item) => `
+            <button type="button" class="hrow ${item.daysLeft < 0 ? "expired" : ""}" data-open-item="${esc(item.id)}">
+              <span class="k">${esc(item.name || "Uden navn")}</span>
+              <span class="v">${esc(item.renewalText)}</span>
+            </button>`).join("")}
+        ${renewal.hasMore ? '<button type="button" class="hrow renewal-all" id="btn-renewal-all"><span class="k">Se alle</span><span class="v">' + renewal.total + ' varer</span></button>' : ""}
       </section>
     `
     : "";
@@ -636,6 +646,18 @@ function renderHjem() {
     });
   }
 
+  const btnRenewalAll = document.getElementById("btn-renewal-all");
+  if (btnRenewalAll) {
+    btnRenewalAll.addEventListener("click", () => {
+      ui.tab = "forraad";
+      ui.foodGroup = "alle";
+      ui.stockQuery = "";
+      ui.searchOpen = false;
+      window.scrollTo({ top: 0 });
+      render();
+    });
+  }
+
   const btnGoForraad = document.getElementById("btn-go-forraad");
   if (btnGoForraad) {
     btnGoForraad.addEventListener("click", () => {
@@ -696,15 +718,16 @@ function daysUntil(iso, now = new Date()) {
 
 function stockRow(it, opts = {}) {
   const exp = expiryLabel(it);
+  const mark = expiryMark(it);
   const meta = itemMeta(it);
   return `
     <li class="srow ${ui.highlightId === it.id ? "fresh" : ""}" data-item-row="${esc(it.id)}">
-      <button type="button" class="srow-btn" data-edit-item="${esc(it.id)}" aria-label="Redigér ${esc(it.name || "Uden navn")}, ${esc(meta)}, ${esc(exp.text)}">
+      <button type="button" class="srow-btn" data-edit-item="${esc(it.id)}" aria-label="Redigér ${esc(it.name || "Uden navn")}, ${esc(meta)}${it.expiryDate ? ", " + esc(exp.text) : ""}">
         <span class="srow-main">
           <span class="srow-name">${esc(it.name || "Uden navn")}</span>
           <span class="srow-meta tnum">${esc(meta)}</span>
         </span>
-        ${it.expiryDate ? `<span class="srow-exp tnum ${exp.cls}">${esc(exp.text)}</span>` : ""}
+        ${it.expiryDate ? `<span class="srow-exp tnum ${mark.cls}">${mark.warning ? '<span class="expiry-warning" aria-hidden="true">!</span>' : ""}${esc(mark.text)}</span>` : ""}
       </button>
     </li>`;
 }
@@ -723,125 +746,54 @@ function bindStockRows(root) {
 }
 
 function stockResultsHtml() {
-  const section = ui.stockSection;
-  const overview = getStockOverview(ui.state.inventory, {
-    section, foodGroup: ui.foodGroup, query: ui.stockQuery, sort: ui.stockSort,
-  });
-  if (!overview.items.length) {
+  const view = getFoodStock(ui.state.inventory, ui.foodGroup, ui.stockQuery);
+  if (!view.items.length) {
     const emptyText = ui.stockQuery.trim()
       ? `Ingen varer matcher "${esc(ui.stockQuery.trim())}".`
-      : section === "alt"
-        ? "Dit lager er tomt."
-        : section === "drikke"
-          ? "Ingen drikkevarer på lager."
-          : section === "udstyr"
-            ? "Intet udstyr på lager."
-            : "Ingen mad i denne kategori.";
+      : "Ingen mad eller drikke på lager.";
     return `<section class="glass stock-list stock-empty"><p class="empty">${emptyText}</p></section>`;
   }
-  return overview.groups.map((g) => `
-    <section class="stock-group">
-      <div class="stock-group-head">
-        <h2>${ui.stockSort === "kategori" ? esc(g.name) : "Varer"}</h2>
-        <span class="tnum">${countLabel(g.items.length)}</span>
-      </div>
-      <div class="glass stock-list">
-        <ul class="slist">${g.items.map((it) => stockRow(it, { showWhere: ui.stockSort !== "kategori" && section === "alt" })).join("")}</ul>
-      </div>
-    </section>`).join("");
+  return `<section class="glass stock-list" aria-label="Mad og drikke efter udløbsdato">
+    <ul class="slist">${view.items.map((it) => stockRow(it)).join("")}</ul>
+  </section>`;
 }
 
 function renderForraad() {
   scheduleNav();
   const { settings, inventory, manualChecks, shoppingExtra, shoppingChecked } = ui.state;
-  const days = settings.targetDays;
-  const section = ui.stockSection;
-  const view = getStockView(inventory, "mad", "alle");
-  const soon = getSoonExpiring(inventory, new Date(), 30);
-  const expiredCount = soon.filter((it) => it.daysLeft < 0).length;
-  const evaluation = evaluateChecklist(inventory, manualChecks, settings, days);
-  const shopList = buildShoppingList(inventory, manualChecks, shoppingExtra, settings, days);
+  const view = getFoodStock(inventory, ui.foodGroup, ui.stockQuery);
+  ui.foodGroup = view.active;
+  const shopList = buildShoppingList(inventory, manualChecks, shoppingExtra, settings, settings.targetDays);
   const uncheckedCount = shopList.filter((item) => !((shoppingChecked && shoppingChecked[item.id]) || item.checked)).length;
-  const sectionNames = { alt: "Alt", mad: "Mad", drikke: "Drikke", udstyr: "Udstyr" };
-
-  const chips = section === "mad"
-    ? `<div class="chips" role="group" aria-label="Madkategorier">
-        ${[{ id: "alle", name: "Alle" }, ...FOOD_GROUPS].map((g) => `
-          <button type="button" class="chip ${ui.foodGroup === g.id ? "on" : ""}" data-food-group="${g.id}" aria-pressed="${ui.foodGroup === g.id}">${esc(g.name)}${view.counts[g.id] ? ` <span class="tnum">${view.counts[g.id]}</span>` : ""}</button>
-        `).join("")}
-      </div>`
-    : "";
-
-  let soonText = soon.length === 1
-    ? "1 vare udløber inden for 30 dage"
-    : `${soon.length} varer udløber inden for 30 dage`;
-  if (expiredCount > 0) {
-    soonText = `${countLabel(soon.length)} udløbet eller nær udløb`;
-  }
 
   mainEl.innerHTML = `
     <div class="stock">
-      ${section !== "alt" ? `<div class="stock-back">${backButtonHtml()}</div>` : ""}
       <header class="page-head">
         <h1 class="page-title">Forråd</h1>
-        <button type="button" class="btn-w head-scan" id="btn-scan-vare">Scan vare</button>
+        <button type="button" class="txt-btn search-toggle" id="btn-search-toggle" aria-expanded="${ui.searchOpen}" aria-controls="stock-search-wrap">${ui.searchOpen ? "Annuller" : "Søg"}</button>
       </header>
 
-      <div class="seg seg4" role="group" aria-label="Vælg del af forrådet">
-        ${["alt", "mad", "drikke", "udstyr"].map((s) => `
-          <button type="button" class="${section === s ? "on" : ""}" data-section="${s}" aria-pressed="${section === s}">${sectionNames[s]}</button>
-        `).join("")}
-      </div>
-
-      ${soon.length > 0 ? `
-        <section class="glass soon soon-compact" aria-label="Snart udløb">
-          <button type="button" class="soon-toggle" id="btn-soon-toggle" aria-expanded="${ui.soonOpen}" aria-controls="soon-list">
-            <span>${esc(soonText)}</span>
-            <span class="soon-action">${ui.soonOpen ? "Skjul" : "Vis"}</span>
-          </button>
-          <ul class="slist" id="soon-list" ${ui.soonOpen ? "" : "hidden"}>
-            ${soon.map((it) => stockRow(it, { showWhere: true })).join("")}
-          </ul>
-        </section>` : ""}
-
-      <div class="stock-tools">
+      <div id="stock-search-wrap" class="stock-search" ${ui.searchOpen ? "" : "hidden"}>
         <input type="search" id="stock-search" class="input" placeholder="Søg i forråd" aria-label="Søg efter vare, kategori eller placering" autocomplete="off" enterkeyhint="search" value="${esc(ui.stockQuery)}">
-        <label class="sort-wrap">
-          <span class="sr-only">Sortér forråd</span>
-          <select id="stock-sort" class="select" aria-label="Sortér forråd">
-            <option value="kategori" ${ui.stockSort === "kategori" ? "selected" : ""}>Kategori</option>
-            <option value="dato" ${ui.stockSort === "dato" ? "selected" : ""}>Udløbsdato</option>
-            <option value="navn" ${ui.stockSort === "navn" ? "selected" : ""}>Navn</option>
-          </select>
-        </label>
       </div>
 
-      ${chips}
-
-      <div id="stock-results">${stockResultsHtml()}</div>
-      <p class="sr-only" id="stock-live" role="status" aria-live="polite"></p>
-
-      <div class="sub-actions">
-        <button type="button" class="txt-btn" id="btn-add-manual">Tilføj vare manuelt</button>
-        ${section === "udstyr" || section === "alt" ? '<button type="button" class="txt-btn" id="btn-open-checklist">Tjekliste for udstyr</button>' : ""}
-      </div>
-
-      <section class="glass compact-list" aria-label="Parathed og indkøb">
-        <div class="crow">
-          <span class="k">Parathed</span>
-          <span class="seg mini" role="group" aria-label="Vælg mål i døgn">
-            <button type="button" class="${days === 3 ? "on" : ""}" data-days="3" aria-pressed="${days === 3}">3 døgn</button>
-            <button type="button" class="${days === 7 ? "on" : ""}" data-days="7" aria-pressed="${days === 7}">7 døgn</button>
-          </span>
-          <span class="v tnum">${evaluation.readinessScore} %</span>
-        </div>
+      <section class="glass stock-top" aria-label="Scan og indkøb">
+        <button type="button" class="btn-w scan-big" id="btn-scan-vare">Scan vare</button>
         <button type="button" class="crow" id="btn-open-indkoeb">
           <span class="k">Indkøbsliste (${uncheckedCount})</span>
           <span class="v">Se liste</span>
         </button>
       </section>
-    </div>
-  `;
+
+      ${view.filters.length ? `
+      <div class="chips" role="group" aria-label="Filtrér efter produkttype">
+        ${view.filters.map((f) => `
+          <button type="button" class="chip ${ui.foodGroup === f.id ? "on" : ""}" data-food-group="${f.id}" aria-pressed="${ui.foodGroup === f.id}">${esc(f.name)}</button>`).join("")}
+      </div>` : ""}
+
+      <div id="stock-results">${stockResultsHtml()}</div>
+      <p class="sr-only" id="stock-live" role="status" aria-live="polite"></p>
+    </div>`;
 
   const results = document.getElementById("stock-results");
   bindStockRows(mainEl);
@@ -849,106 +801,133 @@ function renderForraad() {
   const updateResults = () => {
     results.innerHTML = stockResultsHtml();
     bindStockRows(results);
-    const n = getStockOverview(ui.state.inventory, { section, foodGroup: ui.foodGroup, query: ui.stockQuery, sort: ui.stockSort }).items.length;
+    const n = getFoodStock(ui.state.inventory, ui.foodGroup, ui.stockQuery).items.length;
     document.getElementById("stock-live").textContent = countLabel(n);
   };
+  document.getElementById("btn-search-toggle").addEventListener("click", () => {
+    ui.searchOpen = !ui.searchOpen;
+    const wrap = document.getElementById("stock-search-wrap");
+    const btn = document.getElementById("btn-search-toggle");
+    wrap.hidden = !ui.searchOpen;
+    btn.setAttribute("aria-expanded", String(ui.searchOpen));
+    btn.textContent = ui.searchOpen ? "Annuller" : "Søg";
+    if (ui.searchOpen) document.getElementById("stock-search").focus();
+    else {
+      ui.stockQuery = "";
+      document.getElementById("stock-search").value = "";
+      updateResults();
+    }
+  });
   document.getElementById("stock-search").addEventListener("input", (e) => {
     ui.stockQuery = e.target.value;
     updateResults();
   });
-  document.getElementById("stock-sort").addEventListener("change", (e) => {
-    ui.stockSort = e.target.value;
-    updateResults();
-  });
-  const soonToggle = document.getElementById("btn-soon-toggle");
-  if (soonToggle) soonToggle.addEventListener("click", () => {
-    ui.soonOpen = !ui.soonOpen;
-    soonToggle.setAttribute("aria-expanded", String(ui.soonOpen));
-    document.getElementById("soon-list").hidden = !ui.soonOpen;
-    soonToggle.querySelector(".soon-action").textContent = ui.soonOpen ? "Skjul" : "Vis";
-  });
-
-  mainEl.querySelectorAll("[data-section]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ui.stockSection = btn.dataset.section;
-      ui.foodGroup = "alle";
-      ui.highlightId = "";
-      renderForraad();
-    });
-  });
   mainEl.querySelectorAll("[data-food-group]").forEach((btn) => {
     btn.addEventListener("click", () => {
       ui.foodGroup = btn.dataset.foodGroup;
-      renderForraad();
-    });
-  });
-  mainEl.querySelectorAll("[data-days]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const nextDays = Number(btn.dataset.days) === 7 ? 7 : 3;
-      if (nextDays === ui.state.settings.targetDays) return;
-      await saveSettings({ ...ui.state.settings, targetDays: nextDays });
-      await reloadState();
+      ui.highlightId = "";
+      mainEl.querySelectorAll("[data-food-group]").forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+      });
+      updateResults();
     });
   });
 
   document.getElementById("btn-scan-vare").addEventListener("click", openScannerModal);
   document.getElementById("btn-open-indkoeb").addEventListener("click", openShoppingModal);
-  document.getElementById("btn-add-manual").addEventListener("click", () => {
-    const preset = section === "drikke"
-      ? { category: "vand", checklistId: "vand_drikkevand", stockSection: "drikke", unit: "L" }
-      : section === "udstyr"
-        ? { category: "stroem", stockSection: "udstyr" }
-        : { category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: section === "mad" && ui.foodGroup !== "alle" ? ui.foodGroup : "" };
-    openItemModal(preset);
-  });
-  const checklistBtn = document.getElementById("btn-open-checklist");
-  if (checklistBtn) checklistBtn.addEventListener("click", openEquipmentChecklist);
 }
 
-function openEquipmentChecklist() {
+function equipmentRows() {
   const { settings, inventory, manualChecks } = ui.state;
-  const areas = getForraadAreas(inventory, manualChecks, settings, settings.targetDays).filter((a) => !["mad", "vand"].includes(a.id));
-  openModal("Tjekliste for udstyr", `
-    ${areas.map((area) => `
-      <div class="lbl">${esc(area.name)} · ${esc(area.statusText)}</div>
-      <ul class="g-list">
-        ${area.rows.map((row) => `
-          <li class="g-row">
-            <div class="g-main checklist-main">
-              <div class="g-ttl">${esc(row.title)}</div>
-              <div class="g-sub check-status">${esc(row.statusText)}</div>
-            </div>
-            <button type="button" class="btn-glass" data-toggle-check="${esc(row.id)}" aria-pressed="${row.isManual}">${row.isManual ? "Klaret" : "Markér klaret"}</button>
-          </li>
-        `).join("")}
-      </ul>
-    `).join("")}
-  `, (body) => {
-    body.querySelectorAll("[data-toggle-check]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.dataset.toggleCheck;
-        const next = { ...(ui.state.manualChecks || {}) };
-        next[id] = !next[id];
-        await saveManualChecks(next);
-        await reloadState();
-        openEquipmentChecklist();
-      });
+  const areas = getForraadAreas(inventory, manualChecks, settings, settings.targetDays);
+  const cooking = areas.filter((a) => a.id === "mad").flatMap((a) => a.rows).filter((r) => r.kind === "item");
+  const result = areas.filter((a) => !["mad", "vand"].includes(a.id));
+  if (cooking.length) result.push({ id: "udstyr_mad", name: "Madlavning", rows: cooking, done: cooking.filter((r) => r.covered).length, total: cooking.length });
+  return result;
+}
+
+function renderEquipment() {
+  const areas = equipmentRows();
+  const rows = areas.flatMap((a) => a.rows);
+  const equipment = sortByExpiry((ui.state.inventory || []).filter((it) => (Number(it.count) || 0) > 0 && classifyStockItem(it).section === "udstyr"));
+
+  mainEl.innerHTML = `
+    <div class="stack">
+      ${subpageHead("Udstyr og medicin")}
+      <section class="glass card-pad" aria-label="Tjekliste">
+        ${areas.map((area) => `
+          <details class="links-more equip-area" data-equip-area="${esc(area.id)}" ${ui.openEquipAreas.includes(area.id) ? "open" : ""}>
+            <summary><span>${esc(area.name)}</span><span class="equip-count tnum">${area.done} af ${area.total}</span></summary>
+            <ul class="g-list">
+              ${area.rows.map((row) => `
+                <li class="g-row">
+                  <label class="check-row equip-check">
+                    <input type="checkbox" data-toggle-check="${esc(row.id)}" ${row.covered ? "checked" : ""} ${row.autoCovered && !row.isManual ? "disabled" : ""}>
+                    <span class="g-main">
+                      <span class="g-ttl">${esc(row.title)}</span>
+                      <span class="g-sub equip-status">${esc(row.statusText)}</span>
+                    </span>
+                  </label>
+                </li>`).join("")}
+            </ul>
+          </details>`).join("")}
+      </section>
+
+      <section class="glass" aria-label="Dit udstyr og din medicin">
+        <div class="equip-items-head">
+          <h2>Dit udstyr og din medicin</h2>
+          <button type="button" class="txt-btn" id="btn-add-equipment">Tilføj</button>
+        </div>
+        ${equipment.length
+          ? `<ul class="slist equip-items">${equipment.map((it) => stockRow(it)).join("")}</ul>`
+          : '<p class="empty equip-empty">Intet udstyr eller medicin registreret.</p>'}
+      </section>
+    </div>`;
+
+  bindStockRows(mainEl);
+  mainEl.querySelectorAll("[data-equip-area]").forEach((d) => {
+    d.addEventListener("toggle", () => {
+      const id = d.dataset.equipArea;
+      ui.openEquipAreas = ui.openEquipAreas.filter((x) => x !== id);
+      if (d.open) ui.openEquipAreas.push(id);
     });
   });
+  mainEl.querySelectorAll("[data-toggle-check]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const id = cb.dataset.toggleCheck;
+      const next = { ...(ui.state.manualChecks || {}), [id]: cb.checked };
+      await saveManualChecks(next);
+      await reloadState();
+    });
+  });
+  document.getElementById("btn-add-equipment").addEventListener("click", () => {
+    openItemModal({ category: "stroem", stockSection: "udstyr" });
+  });
+}
+
+function equipmentStatus() {
+  const rows = equipmentRows().flatMap((a) => a.rows);
+  return rows.filter((r) => r.covered).length + " af " + rows.length;
 }
 
 function openAreaModal(areaId) {
-  // Bruges fra Planer: vis udstyrets tjekliste, eller spring til Mad/Drikke.
   if (areaId === "mad" || areaId === "vand") {
-    ui.stockSection = areaId === "vand" ? "drikke" : "mad";
+    ui.stockSection = "alt";
+    ui.foodGroup = areaId === "vand" ? "drikke" : "alle";
+    ui.stockQuery = "";
+    ui.searchOpen = false;
     ui.tab = "forraad";
+    window.scrollTo({ top: 0 });
     render();
     return;
   }
-  ui.stockSection = "udstyr";
-  ui.tab = "forraad";
+  ui.openEquipAreas = [areaId];
+  ui.tab = "planer";
+  ui.crisisView = "udstyr";
+  window.scrollTo({ top: 0 });
   render();
-  openEquipmentChecklist();
 }
 
 async function handleMarkUsed(itemId) {
@@ -1073,6 +1052,10 @@ function renderPlaner() {
     renderPlanCards();
     return;
   }
+  if (ui.crisisView === "udstyr") {
+    renderEquipment();
+    return;
+  }
   mainEl.innerHTML = `<div class="stack">
     <header class="page-head">
       <h1 class="page-title">Kriseplan</h1>
@@ -1083,7 +1066,19 @@ function renderPlaner() {
           <span class="g-main"><span class="crisis-title">${esc(p.title)}</span></span>
         </button>`).join("")}
     </section>
+    <section class="glass f-list" aria-label="Udstyr og medicin">
+      <button type="button" class="frow crisis-row" id="btn-open-equipment">
+        <span class="g-main"><span class="crisis-title">Udstyr og medicin</span></span>
+        <span class="v tnum">${equipmentStatus()}</span>
+      </button>
+    </section>
   </div>`;
+  document.getElementById("btn-open-equipment").addEventListener("click", () => {
+    ui.crisisView = "udstyr";
+    ui.openEquipAreas = [];
+    window.scrollTo({ top: 0 });
+    renderPlaner();
+  });
   mainEl.querySelectorAll("[data-plan]").forEach((btn) => {
     btn.addEventListener("click", () => {
       ui.activePlanId = btn.dataset.plan;
@@ -1552,7 +1547,7 @@ function openScannerModal() {
       <input type="text" id="manual-barcode-input" class="input tnum" inputmode="numeric" placeholder="Indtast stregkode" aria-label="Stregkode" style="flex:1 1 160px">
       <button type="submit" class="btn-w">Fortsæt</button>
     </form>
-    <button type="button" class="btn-glass" id="btn-scanner-manual">Tilføj vare uden stregkode</button>
+    <button type="button" class="btn-glass" id="btn-scanner-manual">Skriv i stedet</button>
   `, (body) => {
     const statusEl = body.querySelector("#scanner-status");
     let handled = false;
@@ -1575,7 +1570,11 @@ function openScannerModal() {
       handleBarcode(body.querySelector("#manual-barcode-input").value);
     });
     body.querySelector("#btn-scanner-manual").addEventListener("click", () => {
-      openItemModal({ category: "mad", stockSection: "mad" });
+      const f = ui.foodGroup;
+      const groups = { konserves: "konserves", toervarer: "toervarer", friskt: "", snacks: "snacks", andet: "andet" };
+      if (f === "drikke") openItemModal({ category: "mad", checklistId: "", stockSection: "drikke" });
+      else openItemModal({ category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: groups[f] || "" });
+      if (f === "friskt") document.querySelector("#f-group").value = "frugt";
     });
 
     const scanner = new CameraBarcodeScanner(
@@ -1615,6 +1614,16 @@ async function fillFromLookup(barcode, body, token) {
     if (amountEl && !amountEl.dataset.touched && found.amount) amountEl.value = found.amount;
     if (unitEl && !unitEl.dataset.touched && found.unit) unitEl.value = found.unit;
     body.dataset.offTags = JSON.stringify(found.categoriesTags || found.offTags || []);
+    if (hasKcal(found)) {
+      body.dataset.lookupKcal = String(found.kcalPerUnit);
+      body.dataset.lookupSource = found.kcalSource || "OFF";
+      if (found.unit) {
+        body.dataset.lookupAmount = String(found.amount ?? "");
+        body.dataset.lookupUnit = String(found.unit);
+      }
+    }
+    if (found.packageMl) body.dataset.packageMl = String(found.packageMl);
+    body.dispatchEvent(new Event("nutritionchange"));
     setStatus(found.name ? `${sourceLabel}: ${found.name}` : `${sourceLabel}. Skriv selv navnet.`);
     if (found.imageUrl && !body.dataset.photo) {
       fetchPhoto(found.imageUrl).then((photo) => {
@@ -1630,23 +1639,135 @@ async function fillFromLookup(barcode, body, token) {
     }
   };
 
-  try {
-    const cached = await getBarcodeEntry(barcode);
-    if (cached) {
-      applyFound(cached, "Kendte varer");
-      return;
-    }
-  } catch (_) {}
-
-  if (!navigator.onLine) {
-    setStatus("Offline. Udfyld selv navn og kategori.");
+  let cached = null;
+  try { cached = await getBarcodeEntry(barcode); } catch (_) {}
+  const local = knownBarcodeProduct(barcode);
+  if (cached && (hasKcal(cached) || !navigator.onLine || classifyStockItem(cached).section === "udstyr")) {
+    applyFound(cached, "Kendte varer");
     return;
   }
-  setStatus("Finder produktet...");
+  if (cached) applyFound(cached, "Kendte varer");
+  else if (local) applyFound(local, "Kendte varer");
+
+  if (!navigator.onLine) {
+    if (!cached && !local) setStatus("Offline. Udfyld selv navn og kategori.");
+    return;
+  }
+  if (!cached && !local) setStatus("Finder produktet...");
   const found = await lookupOpenFoodFacts(barcode);
+  if (found) {
+    const placement = suggestStockPlacement(found);
+    try {
+      await putBarcodeEntry({
+        ...(cached || {}),
+        barcode,
+        name: found.name || cached?.name || local?.name || "",
+        category: placement.category,
+        checklistId: placement.checklistId,
+        stockSection: placement.stockSection,
+        foodGroup: placement.foodGroup,
+        offTags: found.categoriesTags || [],
+        amount: found.amount,
+        unit: found.unit,
+        kcalPerUnit: hasKcal(found) ? found.kcalPerUnit : (local ? local.kcalPerUnit : null),
+        kcalSource: hasKcal(found) ? "OFF" : (local ? local.kcalSource : null),
+        packageMl: found.packageMl || null,
+        cachedAt: new Date().toISOString(),
+      });
+    } catch (_) {}
+  }
   if (ui.lookupToken !== token || !body.isConnected) return;
-  if (found) applyFound(found, "Fundet");
-  else setStatus("Produktet blev ikke fundet. Udfyld selv navn og kategori.");
+  if (found) {
+    // Kategorier fra ældre cache kan mangle; brug gemte navne hvis OFF ikke har et navn.
+    applyFound({ ...found, name: found.name || cached?.name || local?.name || "" }, "Fundet");
+  } else if (!cached && !local) {
+    setStatus("Produktet blev ikke fundet. Udfyld selv navn og kategori.");
+  }
+}
+
+function formNutritionItem(body, initial) {
+  const val = (id) => body.querySelector("#" + id)?.value ?? "";
+  let offTags = initial.offTags || [];
+  try { if (body.dataset.offTags) offTags = JSON.parse(body.dataset.offTags); } catch (_) {}
+  const stockSection = val("f-section");
+  let category = val("f-cat");
+  let checklistId = val("f-check");
+  const name = val("f-name").trim();
+  let item = {
+    ...initial,
+    name,
+    barcode: initial.barcode || "",
+    stockSection,
+    category,
+    checklistId,
+    foodGroup: stockSection === "mad" ? val("f-group") : "",
+    offTags,
+    count: Math.max(1, Number(val("f-count")) || 1),
+    amount: Math.max(0, Number(val("f-amount")) || 0),
+    unit: val("f-unit") || "stk",
+  };
+  if (body.dataset.packageMl) item.packageMl = Number(body.dataset.packageMl);
+  if (stockSection === "drikke") {
+    if (isWaterProduct(name, Array.isArray(offTags) ? offTags.join(" ") : offTags) || /^ *(vand|water|postevand|hanevand)( |$)/i.test(name)) {
+      item.category = "vand";
+      item.checklistId = "vand_drikkevand";
+    } else if (category === "vand") {
+      // Brugeren kan selv have valgt vand under Flere felter.
+      if (!(category === "vand" && initial.category === "vand" && initial.name === name)) {
+        item.category = "mad";
+        if (checklistId === "vand_drikkevand") item.checklistId = "";
+      }
+    }
+  }
+  return item;
+}
+
+function updateNutritionForm(body, initial) {
+  const wrap = body.querySelector("#f-kcal-wrap");
+  if (!wrap) return;
+  const input = body.querySelector("#f-kcal");
+  const sourceEl = body.querySelector("#f-kcal-source");
+  const summary = body.querySelector("#f-kcal-summary");
+  const item = formNutritionItem(body, initial);
+  wrap.hidden = item.stockSection === "udstyr";
+  if (wrap.hidden) return;
+
+  if (!input.dataset.touched) {
+    let kcal = null;
+    let source = "skøn";
+    if (isDrinkingWater(item)) {
+      kcal = 0;
+      source = "skøn";
+    } else if (body.dataset.lookupKcal !== undefined) {
+      kcal = Number(body.dataset.lookupKcal);
+      source = body.dataset.lookupSource || "OFF";
+      const oldAmount = Number(body.dataset.lookupAmount);
+      if (oldAmount > 0 && body.dataset.lookupUnit === item.unit && item.amount !== oldAmount && ["g", "kg", "L", "ml"].includes(item.unit)) {
+        kcal = Math.round(kcal * item.amount / oldAmount);
+      }
+    } else if (initial.id && hasKcal(initial) && !body.dataset.nutritionDirty) {
+      kcal = Number(initial.kcalPerUnit);
+      source = initial.kcalSource || "skøn";
+    } else if (initial.id && hasKcal(initial) && initial.kcalSource !== "skøn") {
+      kcal = Number(initial.kcalPerUnit);
+      source = initial.kcalSource || "manuel";
+      if (initial.amount > 0 && initial.unit === item.unit && item.amount !== initial.amount && ["g", "kg", "L", "ml"].includes(item.unit)) {
+        kcal = Math.round(kcal * item.amount / initial.amount);
+      }
+    } else {
+      const known = knownBarcodeProduct(item.barcode);
+      if (known && item.stockSection === "drikke") kcal = known.kcalPerUnit;
+      else kcal = estimateItemKcal(item);
+      source = "skøn";
+    }
+    input.value = String(kcal ?? 0);
+    input.dataset.source = source;
+  }
+  const source = input.dataset.source || "skøn";
+  sourceEl.textContent = source === "OFF" ? "Open Food Facts" : source === "manuel" ? "Indtastet selv" : "Skøn";
+  const raw = input.value.trim();
+  const kcal = raw === "" ? estimateItemKcal(item) : Math.max(0, Number(raw) || 0);
+  summary.textContent = nutritionSummary({ ...item, kcalPerUnit: kcal });
 }
 
 function syncGroupVisibility(body) {
@@ -1735,6 +1856,11 @@ function openItemModal(initial = {}) {
           <input type="text" id="f-location" class="input" placeholder="Fx kælder" value="${esc(initial.location || "")}">
         </div>
       </div>
+      <div class="field nutrition-field" id="f-kcal-wrap" ${section === "udstyr" ? "hidden" : ""}>
+        <label for="f-kcal">kcal pr. stk. <span class="kcal-source" id="f-kcal-source"></span></label>
+        <input type="number" id="f-kcal" class="input tnum" min="0" step="any" inputmode="decimal">
+        <p class="g-sub" id="f-kcal-summary" aria-live="polite"></p>
+      </div>
       <details class="links-more">
         <summary>Flere felter</summary>
         ${initial.barcode ? `<p class="g-sub tnum">Stregkode ${esc(initial.barcode)}</p>` : ""}
@@ -1770,6 +1896,43 @@ function openItemModal(initial = {}) {
     body.querySelector("#f-amount").addEventListener("input", (e) => { e.target.dataset.touched = "1"; });
     body.querySelector("#f-unit").addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
     const markPlaced = () => { body.dataset.userPlaced = "1"; };
+    const kcalInput = body.querySelector("#f-kcal");
+    kcalInput.addEventListener("input", () => {
+      if (kcalInput.value.trim() === "") {
+        delete kcalInput.dataset.touched;
+      } else {
+        kcalInput.dataset.touched = "1";
+        kcalInput.dataset.source = "manuel";
+      }
+      updateNutritionForm(body, initial);
+    });
+    const nutritionChanged = (e) => {
+      const id = e.target?.id || "";
+      if (id === "f-name" && (!isEdit || !body.dataset.userPlaced && fromScan)) {
+        if (!body.dataset.userPlaced) {
+          let tags = [];
+          try { tags = JSON.parse(body.dataset.offTags || "[]"); } catch (_) {}
+          const nm = body.querySelector("#f-name").value.trim();
+          if (nm) {
+            const pl = suggestStockPlacement({ name: nm, categoriesTags: tags });
+            const sec = body.querySelector("#f-section");
+            if (sec.value !== "udstyr") {
+              sec.value = pl.stockSection;
+              body.querySelector("#f-cat").value = pl.category;
+              body.querySelector("#f-check").value = pl.checklistId;
+              body.querySelector("#f-group").value = pl.foodGroup;
+              syncGroupVisibility(body);
+            }
+          }
+        }
+      }
+      if (["f-name", "f-section", "f-group", "f-amount", "f-unit", "f-cat"].includes(id)) body.dataset.nutritionDirty = "1";
+      updateNutritionForm(body, initial);
+    };
+    body.addEventListener("input", (e) => { if (e.target !== kcalInput) nutritionChanged(e); });
+    body.addEventListener("change", (e) => { if (e.target !== kcalInput) nutritionChanged(e); });
+    body.addEventListener("nutritionchange", () => updateNutritionForm(body, initial));
+    updateNutritionForm(body, initial);
     body.querySelector("#f-section").addEventListener("change", () => { markPlaced(); syncGroupVisibility(body); });
     body.querySelector("#f-group").addEventListener("change", markPlaced);
     body.querySelector("#f-cat").addEventListener("change", markPlaced);
@@ -1793,9 +1956,17 @@ function openItemModal(initial = {}) {
         body.querySelector("#f-expiry").focus();
         return;
       }
+      const kcalRaw = body.querySelector("#f-kcal").value.trim();
+      if (body.querySelector("#f-section").value !== "udstyr" && kcalRaw !== "" && (!Number.isFinite(Number(kcalRaw)) || Number(kcalRaw) < 0)) {
+        err.hidden = false;
+        err.textContent = "Skriv kcal som et tal på 0 eller mere.";
+        body.querySelector("#f-kcal").focus();
+        return;
+      }
+      const nutrition = formNutritionItem(body, initial);
       const stockSection = body.querySelector("#f-section").value;
-      let category = body.querySelector("#f-cat").value;
-      let checklistId = body.querySelector("#f-check").value;
+      let category = nutrition.category;
+      let checklistId = nutrition.checklistId;
       // Hold den gamle kategori i sync med den valgte del af forrådet.
       if (!body.dataset.userPlaced || true) {
         if (stockSection === "drikke" && category !== "vand" && category !== "mad") category = "mad";
@@ -1825,6 +1996,25 @@ function openItemModal(initial = {}) {
         updatedAt: new Date().toISOString(),
       };
       delete item.fromScan;
+      if (stockSection === "udstyr") {
+        delete item.kcalPerUnit;
+        delete item.kcalSource;
+      } else {
+        const k = body.querySelector("#f-kcal");
+        if (k.value.trim() === "") {
+          item.kcalPerUnit = estimateItemKcal(item);
+          item.kcalSource = "skøn";
+        } else {
+          item.kcalPerUnit = Math.max(0, Number(k.value));
+          item.kcalSource = k.dataset.source || "skøn";
+        }
+        if (isDrinkingWater(item)) item.kcalPerUnit = 0;
+        if (body.dataset.packageMl) item.packageMl = Number(body.dataset.packageMl);
+        if (stockSection === "mad") {
+          item.checklistId = item.checklistId || "mad_lager";
+          if (!item.foodGroup) item.foodGroup = classifyStockItem(item).group;
+        }
+      }
       await putInventoryItem(item);
       if (item.barcode) {
         await putBarcodeEntry({
@@ -1838,18 +2028,26 @@ function openItemModal(initial = {}) {
           amount: item.amount,
           unit: item.unit,
           photo: item.photo,
+          kcalPerUnit: stockSection === "udstyr" ? null : item.kcalPerUnit,
+          kcalSource: stockSection === "udstyr" ? null : item.kcalSource,
+          packageMl: item.packageMl || null,
         });
       }
       ui.lookupToken = null;
       closeModal();
       const place = classifyStockItem(item);
-      ui.tab = "forraad";
-      if (ui.stockSection !== "alt" && ui.stockSection !== place.section) ui.stockSection = "alt";
-      if (ui.stockQuery && !getStockOverview([item], { query: ui.stockQuery }).items.length) ui.stockQuery = "";
-      if (place.section === "mad") ui.foodGroup = "alle";
+      if (place.section === "udstyr") {
+        ui.tab = "planer";
+        ui.crisisView = "udstyr";
+      } else {
+        ui.tab = "forraad";
+        ui.stockSection = "alt";
+        if (ui.foodGroup !== "alle" && ui.foodGroup !== productFilterId(item)) ui.foodGroup = "alle";
+        if (ui.stockQuery && !getFoodStock([item], "alle", ui.stockQuery).items.length) ui.stockQuery = "";
+      }
       ui.highlightId = item.id;
       await reloadState();
-      showToast(isEdit ? "Vare opdateret." : `${item.name} er gemt under ${getStockGroup(item).name}.`);
+      showToast(isEdit ? "Vare opdateret." : `${item.name} er gemt under ${place.section === "udstyr" ? "Udstyr og medicin" : getStockGroup(item).name}.`);
       const row = document.querySelector(`#stock-results [data-item-row="${CSS.escape(item.id)}"]`);
       if (row) row.scrollIntoView({ block: "center" });
     });
@@ -1923,6 +2121,13 @@ function openSettingsModal() {
         <label for="s-persons">Antal personer i husstanden</label>
         <input type="number" id="s-persons" class="input tnum" min="1" max="20" value="${esc(settings.persons)}">
       </div>
+      <div class="field">
+        <label for="s-days">Beredskab til</label>
+        <select id="s-days" class="select">
+          <option value="3" ${Number(settings.targetDays) !== 7 ? "selected" : ""}>3 døgn</option>
+          <option value="7" ${Number(settings.targetDays) === 7 ? "selected" : ""}>7 døgn</option>
+        </select>
+      </div>
       <label class="check-row">
         <input type="checkbox" id="s-pets" ${settings.hasPets ? "checked" : ""}>
         <span>Jeg har kæledyr</span>
@@ -1957,6 +2162,7 @@ function openSettingsModal() {
         ...ui.state.settings,
         persons: Math.max(1, Number(body.querySelector("#s-persons").value) || 1),
         hasPets: body.querySelector("#s-pets").checked,
+        targetDays: Number(body.querySelector("#s-days").value) === 7 ? 7 : 3,
       });
       await reloadState();
       showToast("Indstillinger gemt.");

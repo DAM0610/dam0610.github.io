@@ -1,5 +1,5 @@
 // Lokal IndexedDB-lagring — alle personlige data bliver 100 % på enheden.
-import { validateBackupPayload } from "./logic.js";
+import { validateBackupPayload, migrateItemNutrition } from "./logic.js";
 import { APP_VERSION } from "./data.js";
 
 const DB_NAME = "beredskab_db_v1";
@@ -49,6 +49,26 @@ function tx(storeName, mode, fn) {
 }
 
 export async function getAllState() {
+  const state = await readAllState();
+  const cached = new Map(state.barcodeCatalogue.map((c) => [c.barcode, c]));
+  const changed = state.inventory
+    .map((it) => migrateItemNutrition(it, it.barcode ? cached.get(it.barcode) : null))
+    .filter((it, i) => it !== state.inventory[i]);
+  if (!changed.length) return state;
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction("inventory", "readwrite");
+    const store = t.objectStore("inventory");
+    for (const it of changed) store.put(it);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+  // Returnér aktuelle data, hvis en anden fane har skrevet imens.
+  return readAllState();
+}
+
+async function readAllState() {
   const [settingsRec, inventory, barcodeCatalogue, contacts, shoppingExtra, manualRec, shopChkRec, shelterRec, planRec] = await Promise.all([
     tx("settings", "readonly", (s) => s.get("main")),
     tx("inventory", "readonly", (s) => s.getAll()),
