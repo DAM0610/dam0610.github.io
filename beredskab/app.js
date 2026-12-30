@@ -1593,7 +1593,14 @@ function bindShellEvents() {
 async function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   try {
-    const reg = await navigator.serviceWorker.register("./sw.js");
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    });
+    const reg = await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
     reg.update().catch(() => {});
   } catch (_) {}
 }
