@@ -65,6 +65,7 @@ const ui = {
   stockSort: "kategori",
   soonOpen: false,
   crisisView: "oversigt",
+  moreView: "oversigt",
   foodGroup: "alle",
   planStep: {},
   highlightId: "",
@@ -124,37 +125,318 @@ async function reloadState(renderAfter = true) {
 }
 
 // ============================================================
-// MODAL HELPERS
+// NAVIGATION MELLEM UNDERSIDER
 // ============================================================
-function closeModal() {
+const nav = {
+  ready: false,
+  stack: [],
+  hist: [],
+  seq: 0,
+  scheduled: false,
+  traversal: false,
+  restoring: false,
+  modal: null,
+  closedModals: false,
+  session: String(Date.now()) + Math.random().toString(36).slice(2),
+};
+
+function navPage() {
+  const p = { tab: ui.tab, sub: "" };
+  if (ui.tab === "planer" && ui.crisisView === "plan") p.sub = "plan:" + ui.activePlanId;
+  else if (ui.tab === "mere" && ui.moreView !== "oversigt") p.sub = ui.moreView;
+  else if (ui.tab === "forraad" && ui.stockSection !== "alt") p.sub = ui.stockSection;
+  return p;
+}
+
+function samePage(a, b) {
+  return Boolean(a && b && a.tab === b.tab && a.sub === b.sub);
+}
+
+function topNav() {
+  return nav.stack[nav.stack.length - 1];
+}
+
+function newNavEntry(page, modal = null) {
+  return { id: ++nav.seq, page: { ...page }, modal, scroll: 0 };
+}
+
+function navHistoryState(i) {
+  return { beredt: nav.session, index: i, id: nav.stack[i].id };
+}
+
+function scheduleNav() {
+  if (!nav.ready || nav.restoring || nav.scheduled) return;
+  nav.scheduled = true;
+  queueMicrotask(() => {
+    nav.scheduled = false;
+    syncNav();
+  });
+}
+
+function syncNav() {
+  if (!nav.ready || nav.restoring) return;
+  const page = navPage();
+
+  if (nav.closedModals) {
+    nav.closedModals = false;
+    while (nav.stack.length > 1 && topNav().modal) nav.stack.pop();
+  }
+
+  const top = topNav();
+  if (nav.modal) {
+    if (top.modal === nav.modal) {
+      top.page = { ...page };
+    } else if (top.modal && samePage(top.page, page) &&
+      (top.modal.key === nav.modal.key || top.modal.key === "Scan vare")) {
+      top.modal = nav.modal;
+    } else {
+      nav.stack.push(newNavEntry(page, nav.modal));
+    }
+    syncHistory();
+    return;
+  }
+
+  if (!top.modal && samePage(top.page, page)) {
+    syncHistory();
+    return;
+  }
+
+  const prev = nav.stack[nav.stack.length - 2];
+  if (prev && !prev.modal && samePage(prev.page, page)) {
+    nav.stack.pop();
+  } else if (!top.modal && top.page.tab === "forraad" && page.tab === "forraad" && top.page.sub && page.sub) {
+    // Kategorierne i Forråd er sideordnede; Tilbage fører til Alt.
+    top.page = { ...page };
+  } else {
+    nav.stack.push(newNavEntry(page));
+  }
+  syncHistory();
+}
+
+function syncHistory() {
+  if (!nav.ready || nav.traversal) return;
+  let common = 0;
+  while (common < nav.stack.length && common < nav.hist.length && nav.stack[common].id === nav.hist[common]) common++;
+
+  if (common < nav.hist.length) {
+    const delta = (common - 1) - (nav.hist.length - 1);
+    nav.hist = nav.hist.slice(0, common);
+    nav.traversal = true;
+    history.go(delta);
+    return;
+  }
+  for (let i = common; i < nav.stack.length; i++) {
+    history.pushState(navHistoryState(i), "");
+    nav.hist.push(nav.stack[i].id);
+  }
+}
+
+function clearModal() {
   if (ui.activeScanner) {
     try { ui.activeScanner.stop().catch(() => {}); } catch (_) {}
     ui.activeScanner = null;
   }
   modalRoot.hidden = true;
   modalRoot.innerHTML = "";
+  nav.modal = null;
 }
 
-function openModal(title, html, onMount) {
-  closeModal();
+function restoreNav(entry) {
+  nav.restoring = true;
+  if (ui.regionMenuOpen) closeRegionMenu();
+  clearModal();
+  nav.closedModals = false;
+  const p = entry.page;
+  ui.tab = p.tab;
+  if (p.tab === "planer") {
+    if (p.sub.startsWith("plan:")) {
+      ui.crisisView = "plan";
+      ui.activePlanId = p.sub.slice(5);
+    } else ui.crisisView = "oversigt";
+  } else if (p.tab === "mere") {
+    ui.moreView = p.sub || "oversigt";
+  } else if (p.tab === "forraad") {
+    const next = p.sub || "alt";
+    if (ui.stockSection !== next) ui.foodGroup = "alle";
+    ui.stockSection = next;
+  }
+  render();
+  if (entry.modal) {
+    nav.modal = entry.modal;
+    modalRoot.appendChild(entry.modal.node);
+    modalRoot.hidden = false;
+    bindModalClose(entry.modal.node);
+  }
+  nav.restoring = false;
+  const scroll = entry.modal
+    ? (nav.stack.slice().reverse().find((e) => !e.modal)?.scroll || 0)
+    : entry.scroll;
+  window.scrollTo(0, scroll || 0);
+}
+
+function goBack() {
+  syncNav();
+  if (ui.regionMenuOpen) {
+    closeRegionMenu();
+    return;
+  }
+  if (nav.traversal || nav.backRequested) return;
+  if (nav.stack.length > 1) {
+    nav.backRequested = true;
+    history.back();
+    return;
+  }
+  const p = navPage();
+  if (nav.modal) {
+    closeModal();
+  } else if (p.sub) {
+    if (p.tab === "planer") ui.crisisView = "oversigt";
+    if (p.tab === "mere") ui.moreView = "oversigt";
+    if (p.tab === "forraad") { ui.stockSection = "alt"; ui.foodGroup = "alle"; }
+    nav.stack[0].page = navPage();
+    render();
+  }
+}
+
+function backButtonHtml(closeModalButton = false) {
+  return `<button type="button" class="back-btn" data-app-back ${closeModalButton ? 'id="btn-modal-close"' : ""}><svg class="back-arrow" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Tilbage</span></button>`;
+}
+
+function subpageHead(title, right = "") {
+  return `<header class="page-head subpage-head">${backButtonHtml()}<div class="subpage-title"><h1 class="page-title">${esc(title)}</h1>${right}</div></header>`;
+}
+
+function bindModalClose(card) {
+  const closeBtn = card.querySelector("#btn-modal-close");
+  if (closeBtn) closeBtn.onclick = () => goBack();
+}
+
+function initNavigation() {
+  nav.stack = [newNavEntry(navPage())];
+  nav.hist = [nav.stack[0].id];
+  history.replaceState(navHistoryState(0), "");
+  try { history.scrollRestoration = "manual"; } catch (_) {}
+  nav.ready = true;
+
+  window.addEventListener("scroll", () => {
+    if (!nav.ready || nav.restoring || nav.modal) return;
+    const t = topNav();
+    if (t && !t.modal && samePage(t.page, navPage()) && !nav.scheduled) t.scroll = window.scrollY;
+  }, { passive: true });
+
+  window.addEventListener("popstate", (e) => {
+    if (nav.traversal) {
+      nav.traversal = false;
+      syncNav();
+      syncHistory();
+      return;
+    }
+    nav.backRequested = false;
+    syncNav();
+    if (nav.traversal) return;
+
+    const st = e.state;
+    const current = nav.stack.length - 1;
+    if (st && st.beredt === nav.session && Number.isInteger(st.index)) {
+      const idx = st.index;
+      if (idx >= 0 && idx < current && nav.stack[idx]?.id === st.id) {
+        nav.stack = nav.stack.slice(0, idx + 1);
+        nav.hist = nav.hist.slice(0, idx + 1);
+        restoreNav(topNav());
+        return;
+      }
+      if (idx === current && nav.stack[idx]?.id === st.id) return;
+      // Fremad-knappen genåbner ikke gamle formularer.
+      const delta = current - idx;
+      if (delta !== 0) {
+        nav.traversal = true;
+        history.go(delta);
+      }
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-app-back]");
+    if (!btn || btn.id === "btn-modal-close") return;
+    goBack();
+  });
+
+  let start = null;
+
+  document.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) { start = null; return; }
+    const t = e.touches[0];
+    const canBack = nav.stack.length > 1;
+    const target = e.target instanceof Element ? e.target : null;
+    const field = target?.closest("input, select, textarea, .glass-tabbar");
+    if (!canBack || t.clientX > 24 || field) { start = null; return; }
+    start = { x: t.clientX, y: t.clientY, time: Date.now() };
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!start) return;
+    if (e.touches.length !== 1) { start = null; return; }
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (dx > 10 && dx > Math.abs(dy) && e.cancelable) e.preventDefault();
+    else if (Math.abs(dy) > 20 && Math.abs(dy) > Math.abs(dx)) start = null;
+  }, { passive: false });
+
+  document.addEventListener("touchend", (e) => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const s = start;
+    start = null;
+    if (!t) return;
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (dx >= 70 && dx > Math.abs(dy) * 1.5 && Date.now() - s.time < 1200) {
+      if (e.cancelable) e.preventDefault();
+
+      goBack();
+    }
+  }, { passive: false });
+  document.addEventListener("touchcancel", () => { start = null; }, { passive: true });
+
+}
+
+// ============================================================
+// MODAL HELPERS
+// ============================================================
+function closeModal() {
+  const wasOpen = Boolean(nav.modal);
+  clearModal();
+  if (wasOpen) {
+    nav.closedModals = true;
+    scheduleNav();
+  }
+}
+
+function openModal(title, html, onMount, key = title) {
+  if (nav.closedModals) syncNav();
+  clearModal();
   modalRoot.innerHTML = `
     <div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="modal-head">
+        ${backButtonHtml(true)}
         <h2>${esc(title)}</h2>
-        <button type="button" class="txt-btn" id="btn-modal-close" aria-label="Luk vindue">Luk</button>
       </div>
       <div class="modal-body" id="modal-body">${html}</div>
     </div>
   `;
   modalRoot.hidden = false;
-  const closeBtn = modalRoot.querySelector("#btn-modal-close");
-  closeBtn.addEventListener("click", closeModal);
+  nav.closedModals = false;
+  const card = modalRoot.querySelector(".modal-card");
+  nav.modal = { key, node: card };
   modalRoot.onclick = (e) => {
-    if (e.target === modalRoot) closeModal();
+    if (e.target === modalRoot) goBack();
   };
+  bindModalClose(card);
   const body = modalRoot.querySelector("#modal-body");
   if (onMount) onMount(body);
-  closeBtn.focus();
+  syncNav();
+  card.querySelector("#btn-modal-close")?.focus({ preventScroll: true });
 }
 
 // ============================================================
@@ -213,6 +495,9 @@ function render() {
   else if (ui.tab === "forraad") renderForraad();
   else if (ui.tab === "planer") renderPlaner();
   else if (ui.tab === "kontakter") renderKontakter();
+  else if (ui.tab === "mere") renderMere();
+  mainEl.dataset.view = ui.tab;
+  scheduleNav();
 }
 
 // ============================================================
@@ -294,8 +579,7 @@ function renderHjem() {
         <div class="nod-top"><span class="lbl">Hvis det sker</span></div>
         <button type="button" class="btn-primary" id="btn-go-planer">Se handleplaner</button>
         <div class="nod-head">
-          <span class="lbl">Nødinfo · ${esc(region.shortName)}</span>
-          <span class="chg">Tryk for at ringe</span>
+          <span class="lbl">Nødinfo</span>
         </div>
         <a class="nrow em" href="tel:112" aria-label="Ring 112 Akut hjælp">
           <span class="k">Akut hjælp</span>
@@ -375,10 +659,10 @@ function renderHjem() {
   });
 
   document.getElementById("btn-go-radio").addEventListener("click", () => {
-    ui.tab = "kontakter";
+    ui.tab = "mere";
+    ui.moreView = "radio";
     render();
-    const el = document.getElementById("radio-section");
-    if (el) el.scrollIntoView({ behavior: "smooth" });
+    window.scrollTo({ top: 0 });
   });
 }
 
@@ -390,8 +674,8 @@ function itemMeta(it) {
   if (it.amount && !(Number(it.amount) === 1 && (it.unit === "stk" || !it.unit))) {
     parts.push(`${formatDa(it.amount)} ${it.unit === "doegn" ? "døgn" : it.unit === "stk" ? "stk." : it.unit}`);
   }
-  if (it.location) parts.push(it.location);
-  return parts.join(" · ");
+  if (parts.length === 2) return formatDa(it.count) + " × " + parts[1];
+  return parts[0];
 }
 
 function expiryLabel(it, now = new Date()) {
@@ -412,8 +696,7 @@ function daysUntil(iso, now = new Date()) {
 
 function stockRow(it, opts = {}) {
   const exp = expiryLabel(it);
-  const where = opts.showWhere ? getStockGroup(it).name : "";
-  const meta = itemMeta(it) + (where ? " · " + where : "");
+  const meta = itemMeta(it);
   return `
     <li class="srow ${ui.highlightId === it.id ? "fresh" : ""}" data-item-row="${esc(it.id)}">
       <button type="button" class="srow-btn" data-edit-item="${esc(it.id)}" aria-label="Redigér ${esc(it.name || "Uden navn")}, ${esc(meta)}, ${esc(exp.text)}">
@@ -421,7 +704,7 @@ function stockRow(it, opts = {}) {
           <span class="srow-name">${esc(it.name || "Uden navn")}</span>
           <span class="srow-meta tnum">${esc(meta)}</span>
         </span>
-        <span class="srow-exp tnum ${exp.cls}">${esc(exp.text)}</span>
+        ${it.expiryDate ? `<span class="srow-exp tnum ${exp.cls}">${esc(exp.text)}</span>` : ""}
       </button>
     </li>`;
 }
@@ -448,18 +731,18 @@ function stockResultsHtml() {
     const emptyText = ui.stockQuery.trim()
       ? `Ingen varer matcher "${esc(ui.stockQuery.trim())}".`
       : section === "alt"
-        ? "Dit lager er tomt. Scan en vare eller tilføj en manuelt."
+        ? "Dit lager er tomt."
         : section === "drikke"
-          ? "Ingen drikkevarer på lager endnu. Scan fx vand eller sodavand."
+          ? "Ingen drikkevarer på lager."
           : section === "udstyr"
-            ? "Intet udstyr registreret endnu. Tilføj fx radio, lygte eller førstehjælp."
-            : "Ingen mad i denne kategori endnu. Scan en vare for at lægge den på lager.";
-    return `<section class="glass stock-list"><p class="empty">${emptyText}</p></section>`;
+            ? "Intet udstyr på lager."
+            : "Ingen mad i denne kategori.";
+    return `<section class="glass stock-list stock-empty"><p class="empty">${emptyText}</p></section>`;
   }
   return overview.groups.map((g) => `
     <section class="stock-group">
       <div class="stock-group-head">
-        <h2>${esc(g.name)}</h2>
+        <h2>${ui.stockSort === "kategori" ? esc(g.name) : "Varer"}</h2>
         <span class="tnum">${countLabel(g.items.length)}</span>
       </div>
       <div class="glass stock-list">
@@ -469,6 +752,7 @@ function stockResultsHtml() {
 }
 
 function renderForraad() {
+  scheduleNav();
   const { settings, inventory, manualChecks, shoppingExtra, shoppingChecked } = ui.state;
   const days = settings.targetDays;
   const section = ui.stockSection;
@@ -497,6 +781,7 @@ function renderForraad() {
 
   mainEl.innerHTML = `
     <div class="stock">
+      ${section !== "alt" ? `<div class="stock-back">${backButtonHtml()}</div>` : ""}
       <header class="page-head">
         <h1 class="page-title">Forråd</h1>
         <button type="button" class="btn-w head-scan" id="btn-scan-vare">Scan vare</button>
@@ -586,6 +871,7 @@ function renderForraad() {
   mainEl.querySelectorAll("[data-section]").forEach((btn) => {
     btn.addEventListener("click", () => {
       ui.stockSection = btn.dataset.section;
+      ui.foodGroup = "alle";
       ui.highlightId = "";
       renderForraad();
     });
@@ -628,9 +914,9 @@ function openEquipmentChecklist() {
       <ul class="g-list">
         ${area.rows.map((row) => `
           <li class="g-row">
-            <div class="g-main">
+            <div class="g-main checklist-main">
               <div class="g-ttl">${esc(row.title)}</div>
-              <div class="g-sub">${esc(row.statusText)}</div>
+              <div class="g-sub check-status">${esc(row.statusText)}</div>
             </div>
             <button type="button" class="btn-glass" data-toggle-check="${esc(row.id)}" aria-pressed="${row.isManual}">${row.isManual ? "Klaret" : "Markér klaret"}</button>
           </li>
@@ -709,11 +995,10 @@ function openShoppingModal() {
                 <input type="checkbox" data-shop-chk="${esc(item.id)}" ${item.isChecked ? "checked" : ""}>
                 <span>
                   <span class="g-ttl" style="${item.isChecked ? "text-decoration:line-through;opacity:0.55" : ""}">${esc(item.title)}</span>
-                  <span class="g-sub" style="display:block">${esc(item.reason)}</span>
                 </span>
               </label>
               <div class="g-actions">
-                <button type="button" class="btn-glass" data-shop-to-inv="${esc(item.id)}">Til lager</button>
+                <button type="button" class="txt-btn" data-shop-to-inv="${esc(item.id)}">Til lager</button>
                 ${item.sourceType !== "gap" && item.sourceType !== "expired"
                   ? `<button type="button" class="btn-glass btn-danger-txt" data-shop-del="${esc(item.id)}">Slet</button>`
                   : ""}
@@ -763,7 +1048,7 @@ function openShoppingModal() {
         const found = list.find((i) => i.id === btn.dataset.shopToInv);
         if (found) {
           openItemModal({
-            name: found.title.replace(/^Erstat:s*/, ""),
+            name: found.title.replace(/^Erstat:\s*/, ""),
             category: found.category || "mad",
             checklistId: found.checklistId || "",
           });
@@ -779,81 +1064,32 @@ function openShoppingModal() {
 // ============================================================
 
 function bindCrisisBack() {
-  mainEl.querySelectorAll("[data-crisis-back]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ui.crisisView = "oversigt";
-      renderPlaner();
-      window.scrollTo({ top: 0 });
-    });
-  });
+  // Tilbage-knapper håndteres samlet af initNavigation().
 }
 
 function renderPlaner() {
-  const view = ui.crisisView || "oversigt";
-  if (view === "plan") {
+  scheduleNav();
+  if (ui.crisisView === "plan") {
     renderPlanCards();
-    return;
-  }
-  const shelters = ui.state.shelterPlaces || [];
-  if (view === "sirener" || view === "beskyttelsesrum") {
-    mainEl.innerHTML = `<div class="stack">
-      <header class="page-head">
-        <h1 class="page-title">${view === "sirener" ? "Sirener" : "Beskyttelsesrum"}</h1>
-        <button type="button" class="page-action" data-crisis-back>Kriseplan</button>
-      </header>
-      ${view === "sirener" ? sirenSectionHtml() : shelterSectionHtml()}
-      </div>`;
-    bindCrisisBack();
-    if (view === "beskyttelsesrum") bindShelterEvents();
     return;
   }
   mainEl.innerHTML = `<div class="stack">
     <header class="page-head">
       <h1 class="page-title">Kriseplan</h1>
-      <span class="page-action">${esc(getRegionById(ui.state.settings.region).shortName)}</span>
     </header>
-    <h2 class="crisis-label">Handleplaner</h2>
     <section class="glass f-list" aria-label="Handleplaner">
       ${ACTION_PLANS.map((p) => `
         <button type="button" class="frow crisis-row" data-plan="${esc(p.id)}">
-          <span class="g-main">
-            <span class="crisis-title">${esc(p.title)}</span>
-            <span class="g-sub crisis-sub">${esc(p.subtitle)}</span>
-          </span>
-          <span class="v">Åbn</span>
+          <span class="g-main"><span class="crisis-title">${esc(p.title)}</span></span>
         </button>`).join("")}
-    </section>
-    <h2 class="crisis-label">Varsling og beskyttelse</h2>
-    <section class="glass f-list" aria-label="Varsling og beskyttelse">
-      <button type="button" class="frow crisis-row" data-crisis="beskyttelsesrum">
-        <span class="g-main">
-          <span class="crisis-title">Beskyttelsesrum</span>
-          <span class="g-sub crisis-sub">Vejledning og mine steder</span>
-        </span>
-        <span class="v">${shelters.length ? (shelters.length === 1 ? "1 sted" : shelters.length + " steder") : "Åbn"}</span>
-      </button>
-      <button type="button" class="frow crisis-row" data-crisis="sirener">
-        <span class="g-main">
-          <span class="crisis-title">Varslingssirener</span>
-          <span class="g-sub crisis-sub">Søg indenfor, luftalarm og afvarsling</span>
-        </span>
-        <span class="v">Åbn</span>
-      </button>
     </section>
   </div>`;
   mainEl.querySelectorAll("[data-plan]").forEach((btn) => {
     btn.addEventListener("click", () => {
       ui.activePlanId = btn.dataset.plan;
       ui.crisisView = "plan";
-      renderPlaner();
       window.scrollTo({ top: 0 });
-    });
-  });
-  mainEl.querySelectorAll("[data-crisis]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ui.crisisView = btn.dataset.crisis;
       renderPlaner();
-      window.scrollTo({ top: 0 });
     });
   });
 }
@@ -861,69 +1097,73 @@ function renderPlaner() {
 function sirenSectionHtml() {
   return `
       <section class="glass card-pad" id="sirener">
-
-        <p class="g-sub" style="margin-top:6px">De fysiske varslingssirener har tre signaler. Formen viser, hvordan tonen lyder.</p>
         <ul class="g-list siren-list">
           ${RADIO_INFO.sirens.map((s, i) => `
             <li class="siren-item">
               <div class="g-ttl">${esc(s.name)}</div>
               ${sirenGraphic(i)}
-              <div class="g-sub">${esc(s.sound)}</div>
               <div class="g-sub" style="color:#FFFFFF;margin-top:4px">${esc(s.action)}</div>
-            </li>
-          `).join("")}
+            </li>`).join("")}
         </ul>
-        <div class="source-note">Kilde: ${esc(RADIO_INFO.sirenSource)}</div>
-      </section>
-
-`;
+        <details class="links-more">
+          <summary>Om signalerne</summary>
+          <ul class="g-list">
+            ${RADIO_INFO.sirens.map((s) => `
+              <li class="g-row"><div class="g-main">
+                <div class="g-ttl">${esc(s.name)}</div>
+                <div class="g-sub">${esc(s.sound)}</div>
+              </div></li>`).join("")}
+          </ul>
+          <div class="source-note">Kilde: ${esc(RADIO_INFO.sirenSource)}</div>
+        </details>
+      </section>`;
 }
 
 function shelterSectionHtml() {
   const shelters = ui.state.shelterPlaces || [];
   return `
-      <section class="glass card-pad" id="beskyttelsesrum">
-
-        <p class="g-sub">Der findes ingen samlet offentlig oversigt over beskyttelsesrum. Gem dine egne steder her, så de virker uden net.</p>
-        <ul class="g-list shelter-guide">
-          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Sikringsrum ligger typisk i kælderen under boligblokke opført mellem 1950 og 1994. Tjek BBR eller spørg ejer eller kommune.</div></div></li>
-          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Rummene er ikke klargjorte i fredstid. Hvis de skal bruges, informerer og skilter kommunen og det lokale redningsberedskab til nærmeste rum.</div></div></li>
-          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Ved luftalarm: søg dækning, hvis du ikke kan nå et beskyttelsesrum, og bliv der til der afvarsles.</div></div></li>
-        </ul>
-        <div class="f-sum" style="margin:12px 0 4px">
-          <span class="lbl">Mine steder</span>
-          <button type="button" class="txt-btn" id="btn-add-shelter">Tilføj sted</button>
-        </div>
-        ${shelters.length === 0
-          ? '<p class="g-sub">Ingen steder gemt endnu.</p>'
-          : `<ul class="g-list">
-              ${shelters.map((s) => `
+      <div id="beskyttelsesrum" class="stack">
+        <section class="glass card-pad">
+          <div class="f-sum" style="margin:0">
+            <span class="lbl">Mine steder</span>
+            <button type="button" class="txt-btn" id="btn-add-shelter">Tilføj sted</button>
+          </div>
+          ${shelters.length === 0
+            ? '<p class="g-sub">Ingen steder gemt endnu.</p>'
+            : `<ul class="g-list">
+                ${shelters.map((s) => `
+                  <li class="list-plain">
+                    <button type="button" class="frow" data-edit-shelter="${esc(s.id)}">
+                      <span class="g-main">
+                        <span class="g-ttl place-title">${esc(s.name)}</span>
+                        ${s.address ? `<span class="g-sub place-sub">${esc(s.address)}</span>` : ""}
+                      </span>
+                    </button>
+                  </li>`).join("")}
+              </ul>`}
+        </section>
+        <section class="glass card-pad">
+          <p class="guide-text">Ved luftalarm: søg dækning, hvis du ikke kan nå et beskyttelsesrum, og bliv der til der afvarsles.</p>
+          <details class="links-more">
+            <summary>Mere om beskyttelsesrum</summary>
+            <ul class="g-list shelter-guide">
+              <li class="g-row"><div class="g-main">Sikringsrum ligger typisk i kælderen under boligblokke opført mellem 1950 og 1994. Tjek BBR eller spørg ejer eller kommune.</div></li>
+              <li class="g-row"><div class="g-main">Rummene er ikke klargjorte i fredstid. Hvis de skal bruges, informerer og skilter kommunen og det lokale redningsberedskab til nærmeste rum.</div></li>
+              <li class="g-row"><div class="g-main">Der findes ingen samlet offentlig oversigt over beskyttelsesrum. Gemte steder virker også uden net.</div></li>
+            </ul>
+            <div class="source-note">Kilde: ${esc(SHELTER_INFO.source)}</div>
+          </details>
+          <details class="links-more">
+            <summary>Links (kræver net)</summary>
+            <ul class="g-list">
+              ${SHELTER_INFO.links.map((l) => `
                 <li class="g-row">
-                  <div class="g-main">
-                    <div class="g-ttl">${esc(s.name)}</div>
-                    ${s.address ? `<div class="g-sub">${esc(s.address)}</div>` : ""}
-                    ${s.note ? `<div class="g-sub">${esc(s.note)}</div>` : ""}
-                  </div>
-                  <div class="g-actions">
-                    <button type="button" class="btn-glass" data-edit-shelter="${esc(s.id)}">Redigér</button>
-                    <button type="button" class="btn-glass btn-danger-txt" data-del-shelter="${esc(s.id)}">Slet</button>
-                  </div>
-                </li>
-              `).join("")}
-            </ul>`}
-        <details class="links-more">
-          <summary>Links (kræver net)</summary>
-          <ul class="g-list">
-            ${SHELTER_INFO.links.map((l) => `
-              <li class="g-row">
-                <a class="g-ttl" href="${esc(l.url)}" target="_blank" rel="noopener" style="text-decoration:underline;text-underline-offset:3px">${esc(l.label)}</a>
-              </li>
-            `).join("")}
-          </ul>
-        </details>
-        <div class="source-note">Kilde: ${esc(SHELTER_INFO.source)}</div>
-      </section>
-`;
+                  <a class="g-ttl" href="${esc(l.url)}" target="_blank" rel="noopener" style="text-decoration:underline;text-underline-offset:3px">${esc(l.label)}</a>
+                </li>`).join("")}
+            </ul>
+          </details>
+        </section>
+      </div>`;
 }
 
 function bindShelterEvents() {
@@ -932,14 +1172,6 @@ function bindShelterEvents() {
     btn.addEventListener("click", () => {
       const place = (ui.state.shelterPlaces || []).find((s) => s.id === btn.dataset.editShelter);
       if (place) openShelterModal(place);
-    });
-  });
-  mainEl.querySelectorAll("[data-del-shelter]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const next = (ui.state.shelterPlaces || []).filter((s) => s.id !== btn.dataset.delShelter);
-      await setKv("shelterPlaces", next);
-      await reloadState();
-      showToast("Sted slettet.");
     });
   });
 }
@@ -960,57 +1192,37 @@ function renderPlanCards() {
 
   const body = card.kind === "step"
     ? `
-      <div class="phase-label ${card.urgent ? "urgent" : ""}">${esc(card.phase)}</div>
-      <p class="step-count tnum">Trin ${card.index} af ${card.total}</p>
+      <div class="phase-label ${card.urgent ? "urgent" : ""}">${esc(card.phase)}, trin ${card.index} af ${card.total}</div>
       <p class="step-text">${fmtStep(card.text)}</p>
       <button type="button" class="check-step ${checks[`${plan.id}:${idx}`] ? "done" : ""}" id="btn-step-check" aria-pressed="${Boolean(checks[`${plan.id}:${idx}`])}">
         ${checks[`${plan.id}:${idx}`] ? "Klaret" : "Markér trin som klaret"}
       </button>`
     : `
       <div class="phase-label">Udstyr</div>
-      <p class="step-count">Relevant udstyr fra dit forråd</p>
       <ul class="g-list">
         ${linkedRows.map((row) => `
           <li class="g-row">
             <div class="g-main">
               <div class="g-ttl">${esc(row.title)}</div>
               <div class="g-sub" style="color:${row.covered ? "var(--sage)" : "var(--warm)"}">${esc(row.statusText)}</div>
-              ${row.linkedItems.length > 0 ? `<div class="g-sub">Placering: ${esc(row.linkedItems.map((i) => i.location || i.name).join(", "))}</div>` : ""}
             </div>
             <button type="button" class="btn-glass" data-go-area="${esc(row.category)}">Se</button>
           </li>
         `).join("")}
       </ul>
-      <div class="source-note">Kilde: ${esc(plan.source)}</div>`;
+      <details class="links-more"><summary>Kilde</summary><div class="source-note">${esc(plan.source)}</div></details>`;
 
   mainEl.innerHTML = `
     <div class="stack">
-      <header class="page-head">
-        <h1 class="page-title">Kriseplan</h1>
-        <button type="button" class="page-action" data-crisis-back>Alle planer</button>
-      </header>
-
-      <div class="crisis-current">
-        <div>
-          <h2>${esc(plan.title)}</h2>
-          <p class="g-sub">${esc(plan.subtitle)}</p>
-        </div>
-        <span class="g-sub">${esc(region.shortName)}</span>
-      </div>
-
-      <div class="phase-track" aria-label="Faser">
-        ${["Gør nu", "Den første time", "De første 3 døgn", "Udstyr"].map((label) => `
-          <span class="phase-dot ${card.phase === label ? "on" : ""}">${label}</span>
-        `).join("")}
-      </div>
+      ${subpageHead(plan.title)}
 
       <section class="glass card-pad action-card" aria-live="polite">
         ${body}
       </section>
 
       <div class="step-nav">
-        <button type="button" class="btn-glass step-btn" id="btn-step-prev" ${idx === 0 ? "disabled" : ""}>Tilbage</button>
-        <span class="step-pos tnum">${idx + 1} / ${cards.length} · ${doneCount} klaret</span>
+        <button type="button" class="btn-glass step-btn" id="btn-step-prev" ${idx === 0 ? "disabled" : ""}>Forrige</button>
+        <span class="step-pos tnum">${doneCount ? `${doneCount} klaret` : ""}</span>
         <button type="button" class="btn-primary step-btn" id="btn-step-next" ${idx === cards.length - 1 ? "disabled" : ""}>Næste</button>
       </div>
       ${card.kind !== "udstyr" ? '<div class="sub-actions"><button type="button" class="txt-btn" id="btn-step-gear">Se udstyr til planen</button></div>' : ""}
@@ -1077,132 +1289,204 @@ function sirenGraphic(kind) {
 function renderKontakter() {
   const { settings, contacts } = ui.state;
   const region = getRegionById(settings.region);
-  const fmRows = DR_FM_TABLE.filter((r) => r.regionId === region.id);
-
+  const shortNames = { "112": "Akut hjælp", "114": "Politi, ikke akut", cyberhotline: "Cyberhotline" };
 
   mainEl.innerHTML = `
     <div class="stack">
       <header class="page-head">
         <h1 class="page-title">Kontakter</h1>
-        <button type="button" class="page-action" id="btn-open-settings">Indstillinger</button>
       </header>
 
-      <section class="glass card-pad">
-        <div class="f-sum" style="margin:0 0 4px">
-          <span class="lbl">Nødnumre</span>
-          <span class="a">${esc(region.shortName)}</span>
-        </div>
-        <ul class="g-list">
+      <section class="glass card-pad" aria-label="Nødnumre">
+        <ul class="g-list list-first">
           ${NATIONAL_NUMBERS.map((n) => `
-            <li class="g-row">
-              <div class="g-main">
-                <div class="g-ttl">${esc(n.name)}</div>
-                <div class="g-sub">${esc(n.desc)}</div>
-              </div>
-              <a class="call-chip ${n.id === "112" ? "em" : ""}" href="tel:${esc(n.tel)}">${esc(n.number)}</a>
-            </li>
-          `).join("")}
-          <li class="g-row">
-            <div class="g-main">
-              <div class="g-ttl">${esc(region.laegevagtLabel)}</div>
-              <div class="g-sub">Uden for egen læges åbningstid · ${esc(region.shortName)}</div>
-            </div>
-            <a class="call-chip" href="tel:${esc(region.laegevagtTel)}">${esc(region.laegevagtNumber)}</a>
+            <li class="g-row contact-row">
+              <div class="g-main"><div class="g-ttl">${esc(shortNames[n.id] || n.name)}</div></div>
+              <a class="call-chip ${n.id === "112" ? "em" : ""}" href="tel:${esc(n.tel)}" aria-label="Ring ${esc(n.name)} ${esc(n.number)}">${esc(n.number)}</a>
+            </li>`).join("")}
+          <li class="g-row contact-row">
+            <div class="g-main"><div class="g-ttl">Lægevagt</div></div>
+            <a class="call-chip" href="tel:${esc(region.laegevagtTel)}" aria-label="Ring ${esc(region.laegevagtLabel)} ${esc(region.laegevagtNumber)}">${esc(region.laegevagtNumber)}</a>
           </li>
         </ul>
+        <details class="links-more">
+          <summary>Hvornår ringer jeg hvorhen?</summary>
+          <ul class="g-list">
+            ${NATIONAL_NUMBERS.map((n) => `
+              <li class="g-row"><div class="g-main">
+                <div class="g-ttl">${esc(n.name)}</div>
+                <div class="g-sub">${esc(n.desc)}</div>
+              </div></li>`).join("")}
+            <li class="g-row"><div class="g-main">
+              <div class="g-ttl">${esc(region.laegevagtLabel)}</div>
+              <div class="g-sub">Uden for egen læges åbningstid i ${esc(region.shortName)}</div>
+            </div></li>
+          </ul>
+        </details>
       </section>
 
       <section class="glass card-pad">
-        <div class="f-sum" style="margin:0 0 8px">
-          <span class="lbl">Egne kontakter og mødested</span>
-          <button type="button" class="txt-btn" id="btn-add-contact" style="min-height:36px">Tilføj</button>
+        <div class="f-sum" style="margin:0">
+          <span class="lbl">Egne kontakter</span>
+          <button type="button" class="txt-btn" id="btn-add-contact">Tilføj</button>
         </div>
-
-        <div class="field" style="margin-bottom:10px">
-          <label for="meeting-place">Aftalt mødested uden mobilnet</label>
-          <div class="btn-row">
-            <input type="text" id="meeting-place" class="input" placeholder="Fx forældres adresse" value="${esc(settings.meetingPlace || "")}" style="flex:1 1 180px">
-            <button type="button" class="btn-w" id="btn-save-meeting">Gem</button>
-          </div>
-        </div>
-
         ${contacts.length === 0
-          ? '<p class="g-sub">Ingen egne kontakter gemt endnu.</p>'
+          ? ""
           : `<ul class="g-list">
               ${contacts.map((c) => `
-                <li class="g-row">
-                  <div class="g-main">
-                    <div class="g-ttl">${esc(c.name)}</div>
-                    <div class="g-sub">${esc(c.relation || "")}${c.phone ? ` · ${esc(c.phone)}` : ""}</div>
-                  </div>
-                  <div class="g-actions">
-                    ${c.phone ? `<a class="call-chip" href="tel:${esc(c.phone.replace(/\s+/g, ""))}">Ring</a>` : ""}
-                    <button type="button" class="btn-glass btn-danger-txt" data-del-contact="${esc(c.id)}">Slet</button>
-                  </div>
-                </li>
-              `).join("")}
-            </ul>`
-        }
+                <li class="g-row contact-row">
+                  <button type="button" class="g-main contact-name" data-own-contact="${esc(c.id)}" aria-label="Se kontakt ${esc(c.name)}">
+                    <span class="g-ttl">${esc(c.name)}</span>
+                  </button>
+                  ${c.phone ? `<a class="call-chip" href="tel:${esc(c.phone.replace(/\s+/g, ""))}">${esc(c.phone)}</a>` : ""}
+                </li>`).join("")}
+            </ul>`}
       </section>
 
-      <section class="glass card-pad" id="radio-section">
-        <div class="f-sum" style="margin:0 0 4px">
-          <span class="lbl">Officiel radio · ${esc(region.shortName)}</span>
-          <button type="button" class="txt-btn" id="btn-geo-region" style="min-height:36px;font-size:13px">Foreslå fra placering</button>
-        </div>
-        <p class="g-sub">${esc(RADIO_INFO.summary)}</p>
-        <table class="fm-table">
-          <thead>
-            <tr><th>Distrikt</th><th>Sender</th><th>P4 FM</th></tr>
-          </thead>
-          <tbody>
-            ${fmRows.map((row) => `
-              <tr>
-                <td>${esc(row.district)}</td>
-                <td>${esc(row.sender)}</td>
-                <td><strong>${esc(row.p4)} MHz</strong></td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-        <div class="source-note">Kilde: ${esc(RADIO_INFO.source)}</div>
+      <section class="glass card-pad">
+        <details class="links-more flush">
+          <summary class="meeting-summary">
+            <span>Mødested</span>
+            <span class="meeting-value">${esc(settings.meetingPlace || "Ikke angivet")}</span>
+          </summary>
+          <div class="field" style="margin-top:8px">
+            <label for="meeting-place">Aftalt mødested uden mobilnet</label>
+            <div class="btn-row">
+              <input type="text" id="meeting-place" class="input" placeholder="Fx forældres adresse" value="${esc(settings.meetingPlace || "")}" style="flex:1 1 180px">
+              <button type="button" class="btn-w" id="btn-save-meeting">Gem</button>
+            </div>
+          </div>
+        </details>
       </section>
+    </div>`;
 
-    </div>
-  `;
-
-  document.getElementById("btn-open-settings").addEventListener("click", openSettingsModal);
   document.getElementById("btn-save-meeting").addEventListener("click", async () => {
     const val = document.getElementById("meeting-place").value.trim();
     await saveSettings({ ...ui.state.settings, meetingPlace: val });
-    await reloadState(false);
+    await reloadState();
     showToast("Mødested gemt lokalt.");
   });
   document.getElementById("btn-add-contact").addEventListener("click", openContactModal);
-  document.getElementById("btn-geo-region").addEventListener("click", () => {
-    if (!navigator.geolocation) {
-      showToast("Placering understøttes ikke i denne browser.");
-      return;
-    }
-    showToast("Henter placering...");
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const nearest = findNearestRegion(pos.coords.latitude, pos.coords.longitude);
-        await saveSettings({ ...ui.state.settings, region: nearest.id });
-        await reloadState();
-        showToast(`Region sat til ${nearest.shortName}`);
-      },
-      () => showToast("Kunne ikke hente placering."),
-      { timeout: 6000, maximumAge: 600000 }
-    );
-  });
-  mainEl.querySelectorAll("[data-del-contact]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await deleteContact(btn.dataset.delContact);
-      await reloadState();
-      showToast("Kontakt slettet.");
+  mainEl.querySelectorAll("[data-own-contact]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const c = ui.state.contacts.find((x) => x.id === btn.dataset.ownContact);
+      if (!c) return;
+      openModal(c.name, `
+        <div class="stack">
+          ${c.relation ? `<p class="guide-text">${esc(c.relation)}</p>` : ""}
+          ${c.phone ? `<a class="call-chip" href="tel:${esc(c.phone.replace(/\s+/g, ""))}">Ring ${esc(c.phone)}</a>` : ""}
+          <button type="button" class="btn-glass btn-danger-txt" id="btn-delete-contact">Slet kontakt</button>
+        </div>`, (body) => {
+        body.querySelector("#btn-delete-contact").addEventListener("click", async () => {
+          if (!window.confirm(`Slet "${c.name}"?`)) return;
+          await deleteContact(c.id);
+          closeModal();
+          await reloadState();
+          showToast("Kontakt slettet.");
+        });
+      }, "own-contact");
     });
   });
+}
+
+function renderMere() {
+  const view = ui.moreView || "oversigt";
+  if (view === "indstillinger") {
+    openSettingsModal();
+    return;
+  }
+  if (view === "oversigt") {
+    const entries = [
+      ["radio", "Nødradio"],
+      ["sirener", "Varslingssirener"],
+      ["beskyttelsesrum", "Beskyttelsesrum"],
+      ["indstillinger", "Indstillinger og backup"],
+    ];
+    mainEl.innerHTML = `
+      <div class="stack">
+        <header class="page-head"><h1 class="page-title">Mere</h1></header>
+        <section class="glass f-list" aria-label="Mere">
+          ${entries.map(([id, title]) => `
+            <button type="button" class="frow crisis-row" data-more="${id}">
+              <span class="g-main"><span class="crisis-title">${title}</span></span>
+            </button>`).join("")}
+        </section>
+      </div>`;
+    mainEl.querySelectorAll("[data-more]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.moreView = btn.dataset.more;
+        window.scrollTo({ top: 0 });
+        render();
+      });
+    });
+    return;
+  }
+
+  const region = getRegionById(ui.state.settings.region);
+  let content = "";
+  let title = "";
+  if (view === "radio") {
+    title = "Nødradio";
+    const fmRows = DR_FM_TABLE.filter((r) => r.regionId === region.id);
+    content = `
+      <section class="glass card-pad" id="radio-section">
+        <div class="f-sum" style="margin:0">
+          <span class="lbl">DR P4 FM</span>
+          <button type="button" class="txt-btn" id="btn-region-picker" aria-haspopup="menu" aria-expanded="${ui.regionMenuOpen}">${esc(region.shortName)}</button>
+        </div>
+        <table class="fm-table">
+          <thead><tr><th>Sender</th><th>P4 FM</th></tr></thead>
+          <tbody>
+            ${fmRows.map((row) => `
+              <tr>
+                <td>${esc(row.sender || row.district)}</td>
+                <td><strong>${esc(row.p4)} MHz</strong></td>
+              </tr>`).join("")}
+          </tbody>
+        </table>
+        <details class="links-more">
+          <summary>Om nødradio</summary>
+          <p class="g-sub">${esc(RADIO_INFO.summary)}</p>
+          <ul class="g-list">
+            ${fmRows.map((row) => `<li class="g-row"><span>${esc(row.district)}</span><span class="g-sub">${esc(row.sender)}</span></li>`).join("")}
+          </ul>
+          <button type="button" class="txt-btn" id="btn-geo-region">Foreslå region fra placering</button>
+          <div class="source-note">Kilde: ${esc(RADIO_INFO.source)}</div>
+        </details>
+      </section>`;
+  } else if (view === "sirener") {
+    title = "Varslingssirener";
+    content = sirenSectionHtml();
+  } else if (view === "beskyttelsesrum") {
+    title = "Beskyttelsesrum";
+    content = shelterSectionHtml();
+  }
+  mainEl.innerHTML = `<div class="stack">${subpageHead(title)}${content}</div>`;
+
+  if (view === "beskyttelsesrum") bindShelterEvents();
+  if (view === "radio") {
+    document.getElementById("btn-region-picker").addEventListener("click", () => {
+      if (ui.regionMenuOpen) closeRegionMenu();
+      else openRegionMenu();
+    });
+    document.getElementById("btn-geo-region").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        showToast("Placering understøttes ikke i denne browser.");
+        return;
+      }
+      showToast("Henter placering...");
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const nearest = findNearestRegion(pos.coords.latitude, pos.coords.longitude);
+          await saveSettings({ ...ui.state.settings, region: nearest.id });
+          await reloadState();
+          showToast(`Region sat til ${nearest.shortName}`);
+        },
+        () => showToast("Kunne ikke hente placering."),
+        { timeout: 6000, maximumAge: 600000 }
+      );
+    });
+  }
 }
 
 function openShelterModal(existing = null) {
@@ -1221,8 +1505,17 @@ function openShelterModal(existing = null) {
         <input type="text" id="sh-note" class="input" placeholder="Fx nøgle hos viceværten" value="${esc(existing?.note || "")}">
       </div>
       <button type="submit" class="btn-primary">Gem sted</button>
+      ${existing ? '<button type="button" class="btn-glass btn-danger-txt" id="btn-delete-shelter">Slet sted</button>' : ""}
     </form>
   `, (body) => {
+    body.querySelector("#btn-delete-shelter")?.addEventListener("click", async () => {
+      if (!window.confirm(`Slet "${existing.name}"?`)) return;
+      const next = (ui.state.shelterPlaces || []).filter((s) => s.id !== existing.id);
+      await setKv("shelterPlaces", next);
+      closeModal();
+      await reloadState();
+      showToast("Sted slettet.");
+    });
     body.querySelector("#shelter-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const place = {
@@ -1248,7 +1541,6 @@ function openShelterModal(existing = null) {
 // ============================================================
 function openScannerModal() {
   openModal("Scan vare", `
-    <p class="g-sub">Scan stregkoden med kameraet, eller indtast den. Formularen åbner med det samme.</p>
     <div id="scanner-reader" class="scanner-box"></div>
     <div id="scanner-status" class="g-sub" role="status">Starter kamera...</div>
     <form id="manual-barcode-form" class="btn-row">
@@ -1379,7 +1671,6 @@ function openItemModal(initial = {}) {
           <button type="button" class="btn-glass btn-danger-txt" id="btn-item-del">Slet</button>
         </div>
       </div>` : ""}
-      ${initial.barcode ? `<p class="g-sub tnum">Stregkode ${esc(initial.barcode)}</p>` : ""}
       ${fromScan ? '<p class="g-sub" id="lookup-status" role="status">Finder produktet...</p>' : ""}
       <div class="field">
         <label for="f-expiry">Udløbsdato</label>
@@ -1441,6 +1732,7 @@ function openItemModal(initial = {}) {
       </div>
       <details class="links-more">
         <summary>Flere felter</summary>
+        ${initial.barcode ? `<p class="g-sub tnum">Stregkode ${esc(initial.barcode)}</p>` : ""}
         <div class="field-grid" style="margin-top:10px">
           <div class="field">
             <label for="f-cat">Område</label>
@@ -1620,7 +1912,7 @@ function openSettingsModal() {
   const { settings } = ui.state;
   const due = isMonthlyCheckDue(settings.lastMonthlyCheck);
 
-  openModal("Indstillinger", `
+  const settingsHtml = `
     <form id="settings-form" class="stack">
       <div class="field">
         <label for="s-persons">Antal personer i husstanden</label>
@@ -1628,8 +1920,9 @@ function openSettingsModal() {
       </div>
       <label class="check-row">
         <input type="checkbox" id="s-pets" ${settings.hasPets ? "checked" : ""}>
-        <span>Jeg har kæledyr (tilføjer vand og foder til forråd)</span>
+        <span>Jeg har kæledyr</span>
       </label>
+      <button type="button" class="crow" id="btn-region-picker" aria-haspopup="menu" aria-expanded="${ui.regionMenuOpen}"><span class="k">Region</span><span class="v">${esc(getRegionById(settings.region).shortName)}</span></button>
       <button type="submit" class="btn-primary">Gem indstillinger</button>
     </form>
 
@@ -1641,7 +1934,6 @@ function openSettingsModal() {
 
     <div class="stack" style="border-top:1px solid var(--hairline);padding-top:14px">
       <div class="lbl">Sikkerhedskopi (JSON)</div>
-      <p class="g-sub">Alle data og fotos gemmes kun lokalt på din enhed. Region vælges direkte på Hjem.</p>
       <div class="btn-row">
         <button type="button" class="btn-glass" id="btn-export-backup">Eksportér backup</button>
         <label class="btn-glass" style="cursor:pointer">
@@ -1651,7 +1943,9 @@ function openSettingsModal() {
       </div>
       <div class="source-note">Beredt v${APP_VERSION}. Baseret på "Forberedt på kriser" (Styrelsen for Samfundssikkerhed, 2026).</div>
     </div>
-  `, (body) => {
+  `;
+  mainEl.innerHTML = `<div class="stack">${subpageHead("Indstillinger og backup")}<div class="glass card-pad stack" id="settings-page">${settingsHtml}</div></div>`;
+  const mountSettings = (body) => {
     body.querySelector("#settings-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       await saveSettings({
@@ -1659,12 +1953,15 @@ function openSettingsModal() {
         persons: Math.max(1, Number(body.querySelector("#s-persons").value) || 1),
         hasPets: body.querySelector("#s-pets").checked,
       });
-      closeModal();
       await reloadState();
       showToast("Indstillinger gemt.");
     });
 
     body.querySelector("#btn-run-monthly").addEventListener("click", openMonthlyCheckModal);
+    body.querySelector("#btn-region-picker").addEventListener("click", () => {
+      if (ui.regionMenuOpen) closeRegionMenu();
+      else openRegionMenu();
+    });
 
     body.querySelector("#btn-export-backup").addEventListener("click", async () => {
       const data = await exportBackup();
@@ -1691,12 +1988,13 @@ function openSettingsModal() {
         showToast(err.message || "Kunne ikke importere backup.");
       }
     });
-  });
+  };
+  mountSettings(mainEl.querySelector("#settings-page"));
 }
+
 
 function openMonthlyCheckModal() {
   openModal("Månedligt tjek", `
-    <p class="g-sub">En hurtig 2-minutters gennemgang holder dit beredskab klar:</p>
     <ol class="phase-list">
       <li>Tjek at powerbank og lommelygte er opladet.</li>
       <li>Tjek udløbsdato på vand, mad og medicin under Forråd.</li>
@@ -1721,10 +2019,12 @@ function bindShellEvents() {
   document.querySelectorAll(".glass-tabbar .t").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (ui.regionMenuOpen) closeRegionMenu();
+      syncNav();
       if (btn.dataset.tab === "planer") ui.crisisView = "oversigt";
+      if (btn.dataset.tab === "mere") ui.moreView = "oversigt";
       ui.tab = btn.dataset.tab;
-      render();
       window.scrollTo({ top: 0 });
+      render();
     });
   });
 
@@ -1733,7 +2033,7 @@ function bindShellEvents() {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (ui.regionMenuOpen) closeRegionMenu();
-      else if (!modalRoot.hidden) closeModal();
+      else if (!modalRoot.hidden) goBack();
     }
   });
 
@@ -1760,6 +2060,7 @@ async function init() {
   updateOnlineBadge();
   bindShellEvents();
   await reloadState();
+  initNavigation();
   registerServiceWorker();
 }
 
