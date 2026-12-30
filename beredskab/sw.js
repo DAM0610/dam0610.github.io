@@ -1,5 +1,5 @@
 // Versioneret Service Worker til fuld offline-brug
-const CACHE_NAME = "beredskab-v1";
+const CACHE_NAME = "beredskab-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +12,7 @@ const ASSETS = [
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
+  "./fonts/Inter-Variable.ttf",
   "./vendor/html5-qrcode.min.js",
 ];
 
@@ -30,8 +31,8 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
-  // Open Food Facts og andre eksterne opslag går kun over netværk
   if (url.origin !== self.location.origin) {
     return;
   }
@@ -39,7 +40,7 @@ self.addEventListener("fetch", (event) => {
     caches.match(event.request).then((cached) => {
       if (cached) return cached;
       return fetch(event.request).then((res) => {
-        if (res && res.status === 200 && event.request.method === "GET") {
+        if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
         }

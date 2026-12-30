@@ -321,3 +321,178 @@ export function formatDa(num) {
   const n = Number(num) || 0;
   return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
 }
+
+
+export function normalizeRegionId(regionId) {
+  if (typeof regionId === "string" && REGIONS.some((r) => r.id === regionId)) {
+    return regionId;
+  }
+  return "nordjylland";
+}
+
+const REGION_FM_SUMMARY = {
+  nordjylland: { radioLabel: "DR P4 Nordjylland · FM", radioFreq: "98,1 MHz", doctorLabel: "Lægevagten" },
+  midtjylland: { radioLabel: "DR P4 Østjylland · FM", radioFreq: "95,9 MHz", doctorLabel: "Lægevagten" },
+  syddanmark: { radioLabel: "DR P4 Trekanten · FM", radioFreq: "94,0 MHz", doctorLabel: "Lægevagten" },
+  sjaelland: { radioLabel: "DR P4 Sjælland · FM", radioFreq: "97,5 MHz", doctorLabel: "Lægevagten" },
+  hovedstaden: { radioLabel: "DR P4 København · FM", radioFreq: "96,5 MHz", doctorLabel: "Akuttelefonen" },
+};
+
+export function getRegionEmergencyInfo(regionId) {
+  const region = getRegionById(normalizeRegionId(regionId));
+  const fm = REGION_FM_SUMMARY[region.id] || REGION_FM_SUMMARY.nordjylland;
+  return {
+    region,
+    doctorLabel: fm.doctorLabel,
+    doctorNumber: region.laegevagtNumber,
+    doctorTel: region.laegevagtTel,
+    radioLabel: fm.radioLabel,
+    radioFreq: fm.radioFreq,
+  };
+}
+
+const NEXT_STEP_COPY = {
+  vand_drikkevand: { title: "Skaf mere drikkevand", reason: "3 liter pr. person pr. døgn" },
+  mad_lager: { title: "Fyld op med mad", reason: "Langtidsholdbar mad uden køl" },
+  komm_radio: { title: "Køb en FM-radio", reason: "Officielle meldinger uden internet" },
+  medicin_foerstehjaelp: { title: "Skaf førstehjælpskasse", reason: "Plastre, forbindinger og desinfektion" },
+  medicin_fast: { title: "Sikre fast medicin", reason: "Mindst 7 døgns lager" },
+  stroem_powerbank: { title: "Oplad en powerbank", reason: "Strøm til mobilen ved strømsvigt" },
+  stroem_lommelygte: { title: "Skaf en lommelygte", reason: "Sikkert lys uden stearinlys" },
+  varme_taepper: { title: "Tjek tæpper og varmt tøj", reason: "Holder varmen hvis fjernvarmen ryger" },
+  betaling_kontanter: { title: "Hæv kontanter", reason: "Små sedler og mønter uden betalingskort" },
+  hygiejne_toiletpapir: { title: "Læg toiletpapir på lager", reason: "Nødvendigt ved længere afbrydelse" },
+  hygiejne_desinfektion: { title: "Skaf håndsprit", reason: "Hygiejne uden rindende vand" },
+  dyr_foder: { title: "Skaf vand og foder til dyr", reason: "Til hele beredskabsperioden" },
+};
+
+export function getNextStep(inventory, manualChecks, settings, days, nowDate = new Date()) {
+  const evaluation = evaluateChecklist(inventory, manualChecks, settings, days, nowDate);
+  const missing = evaluation.rows.filter((r) => !r.covered);
+  if (missing.length === 0) return null;
+
+  // Sort by highest potential readiness gain (1 - progress) descending,
+  // then priority ascending, then essential descending.
+  const ranked = [...missing].sort((a, b) => {
+    const gainDiff = (1 - b.progress) - (1 - a.progress);
+    if (Math.abs(gainDiff) > 0.001) return gainDiff;
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return Number(Boolean(b.essential)) - Number(Boolean(a.essential));
+  });
+
+  const best = ranked[0];
+  const copy = NEXT_STEP_COPY[best.id];
+  const deltaPoints = evaluation.rows.length > 0
+    ? Math.max(1, Math.round(((1 - best.progress) / evaluation.rows.length) * 100))
+    : 0;
+
+  let reason = copy ? copy.reason : best.detail;
+  if (best.kind === "water") {
+    const missL = Math.max(0, Number((evaluation.totals.waterTargetL - evaluation.totals.waterLiters).toFixed(1)));
+    reason = `Mangler ${formatDa(missL)} L til ${days} døgn`;
+  } else if (best.kind === "food") {
+    const missD = Math.max(0, Number((days - evaluation.totals.foodDays).toFixed(1)));
+    reason = `Mangler ca. ${formatDa(missD)} døgn uden køl`;
+  } else if (best.kind === "cash") {
+    const missKr = Math.max(0, evaluation.totals.cashTargetDkk - evaluation.totals.cashDkk);
+    reason = `Mangler ${missKr} kr. i små sedler og mønter`;
+  }
+
+  return {
+    id: best.id,
+    category: best.category,
+    kind: best.kind,
+    actionTitle: copy ? copy.title : best.title,
+    reason,
+    deltaPoints,
+    progress: best.progress,
+    row: best,
+  };
+}
+
+export function getForraadAreas(inventory, manualChecks, settings, days, nowDate = new Date()) {
+  const evaluation = evaluateChecklist(inventory, manualChecks, settings, days, nowDate);
+  const byCat = new Map();
+  for (const r of evaluation.rows) {
+    if (!byCat.has(r.category)) byCat.set(r.category, []);
+    byCat.get(r.category).push(r);
+  }
+
+  const areaDefs = [
+    { id: "vand", name: "Vand" },
+    { id: "mad", name: "Mad" },
+    { id: "varme", name: "Varme" },
+    { id: "stroem", name: "Lys og strøm" },
+    { id: "kommunikation", name: "Radio og papir" },
+    { id: "medicin", name: "Førstehjælp og medicin" },
+    { id: "hygiejne", name: "Hygiejne" },
+    { id: "betaling", name: "Kontanter" },
+  ];
+  if (settings?.hasPets) {
+    areaDefs.push({ id: "dyr", name: "Dyr" });
+  }
+
+  return areaDefs.map((def) => {
+    const rows = byCat.get(def.id) || [];
+    const done = rows.filter((r) => r.covered).length;
+    const total = rows.length;
+    let statusText = "Mangler";
+    let tone = "miss";
+
+    if (def.id === "vand") {
+      const ok = done === total && total > 0;
+      statusText = `${formatDa(evaluation.totals.waterLiters)} af ${formatDa(evaluation.totals.waterTargetL)} L${ok ? " · klar" : ""}`;
+      tone = ok ? "ok" : (evaluation.totals.waterLiters > 0 ? "mid" : "miss");
+    } else if (def.id === "mad") {
+      const foodRow = rows.find((r) => r.kind === "food");
+      const ok = foodRow ? foodRow.covered : (done === total && total > 0);
+      statusText = `${formatDa(evaluation.totals.foodDays)} af ${days} døgn${ok ? " · klar" : ""}`;
+      tone = ok ? "ok" : (evaluation.totals.foodDays > 0 ? "mid" : "miss");
+    } else if (def.id === "betaling") {
+      const cashRow = rows.find((r) => r.kind === "cash");
+      const ok = done === total && total > 0;
+      if (ok) {
+        statusText = evaluation.totals.cashDkk > 0 ? `${evaluation.totals.cashDkk} kr. · klar` : "Klar";
+        tone = "ok";
+      } else if (evaluation.totals.cashDkk > 0) {
+        statusText = `${evaluation.totals.cashDkk} af ${evaluation.totals.cashTargetDkk} kr.`;
+        tone = "mid";
+      } else if (done > 0) {
+        statusText = `${done} af ${total}`;
+        tone = "mid";
+      } else {
+        statusText = "Mangler";
+        tone = "miss";
+      }
+    } else {
+      if (total > 0 && done === total) {
+        statusText = "Klar";
+        tone = "ok";
+      } else if (done > 0) {
+        statusText = `${done} af ${total}`;
+        tone = "mid";
+      } else {
+        statusText = "Mangler";
+        tone = "miss";
+      }
+    }
+
+    return {
+      id: def.id,
+      name: def.name,
+      rows,
+      done,
+      total,
+      statusText,
+      tone,
+    };
+  });
+}
+
+const MONTHS_DA = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+export function formatShortDateDa(isoDate) {
+  const d = parseDateISO(isoDate);
+  if (!d) return String(isoDate || "");
+  return `${d.getUTCDate()}. ${MONTHS_DA[d.getUTCMonth()]}`;
+}

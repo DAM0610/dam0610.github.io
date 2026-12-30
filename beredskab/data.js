@@ -1,7 +1,7 @@
 // Officielle data til Beredskab — baseret på "Forberedt på kriser" (Styrelsen for Samfundssikkerhed, 2026)
 // Alle kilder og skøn er angivet direkte på de enkelte punkter.
 
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "2.0.0";
 
 export const ESTIMATES = {
   kcalPerPersonPerDay: 2000, // Skøn — pjecen angiver ikke fast kcal-tal
