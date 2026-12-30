@@ -1,0 +1,323 @@
+// Ren forretningslogik (bruges både i browseren og i Node-tests)
+import { CHECKLIST_ITEMS, ESTIMATES, REGIONS } from "./data.js";
+
+export function getRegionById(regionId) {
+  return REGIONS.find((r) => r.id === regionId) || REGIONS[0];
+}
+
+export function findNearestRegion(lat, lon) {
+  let best = REGIONS[0];
+  let bestDist = Infinity;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  for (const r of REGIONS) {
+    const dLat = toRad(r.lat - lat);
+    const dLon = toRad(r.lon - lon);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat)) * Math.cos(toRad(r.lat)) * Math.sin(dLon / 2) ** 2;
+    const dist = 2 * 6371 * Math.asin(Math.sqrt(a));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = r;
+    }
+  }
+  return best;
+}
+
+export function getActiveChecklist(settings) {
+  const hasPets = Boolean(settings?.hasPets);
+  return CHECKLIST_ITEMS.filter((item) => !item.petsOnly || hasPets);
+}
+
+export function getWaterTargetLiters(settings, days) {
+  const persons = Math.max(1, Number(settings?.persons) || 1);
+  return persons * 3 * days;
+}
+
+export function getFoodTargetKcal(settings, days) {
+  const persons = Math.max(1, Number(settings?.persons) || 1);
+  return persons * ESTIMATES.kcalPerPersonPerDay * days;
+}
+
+export function getCashTargetDkk(settings, days) {
+  const persons = Math.max(1, Number(settings?.persons) || 1);
+  const perPerson = days >= 7 ? ESTIMATES.cashPerPerson7Days : ESTIMATES.cashPerPerson3Days;
+  return persons * perPerson;
+}
+
+export function parseDateISO(str) {
+  if (!str || typeof str !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str.trim());
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function daysUntilExpiry(expiryDate, nowDate = new Date()) {
+  const exp = parseDateISO(expiryDate);
+  if (!exp) return null;
+  const todayUtc = Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  return Math.floor((exp.getTime() - todayUtc) / 86400000);
+}
+
+export function computeStockTotals(inventory, settings, days, nowDate = new Date()) {
+  const persons = Math.max(1, Number(settings?.persons) || 1);
+  const waterTargetL = getWaterTargetLiters(settings, days);
+  const foodTargetKcal = getFoodTargetKcal(settings, days);
+  const cashTargetDkk = getCashTargetDkk(settings, days);
+
+  let waterLiters = 0;
+  let foodKcal = 0;
+  let foodDaysDirect = 0;
+  let foodUsesEstimate = false;
+  let cashDkk = 0;
+
+  for (const item of inventory || []) {
+    const count = Math.max(0, Number(item.count) || 0);
+    if (count <= 0) continue;
+    const expDays = daysUntilExpiry(item.expiryDate, nowDate);
+    if (expDays !== null && expDays < 0) continue;
+
+    const amount = Math.max(0, Number(item.amount) || 0);
+    const unit = item.unit || "stk";
+
+    if (item.category === "vand" || item.checklistId === "vand_drikkevand") {
+      if (unit === "L") waterLiters += amount * count;
+      else if (unit === "ml") waterLiters += (amount / 1000) * count;
+    }
+
+    if (item.category === "mad" || item.checklistId === "mad_lager") {
+      if (unit === "kcal") {
+        foodKcal += amount * count;
+        foodUsesEstimate = true;
+      } else if (unit === "doegn") {
+        foodDaysDirect += amount * count;
+      } else if (unit === "g") {
+        foodDaysDirect += ((amount * count) / 1200) / persons;
+        foodUsesEstimate = true;
+      } else if (unit === "kg") {
+        foodDaysDirect += ((amount * count) / 1.2) / persons;
+        foodUsesEstimate = true;
+      }
+    }
+
+    if (item.checklistId === "betaling_kontanter" && unit === "kr") {
+      cashDkk += amount * count;
+    }
+  }
+
+  const foodDaysFromKcal = foodKcal / (persons * ESTIMATES.kcalPerPersonPerDay);
+  const foodDays = Number((foodDaysFromKcal + foodDaysDirect).toFixed(2));
+
+  return {
+    waterLiters: Number(waterLiters.toFixed(2)),
+    waterTargetL,
+    waterRatio: Math.min(1, waterTargetL > 0 ? waterLiters / waterTargetL : 0),
+    foodDays,
+    foodTargetDays: days,
+    foodKcal: Math.round(foodKcal),
+    foodTargetKcal,
+    foodRatio: Math.min(1, days > 0 ? foodDays / days : 0),
+    foodUsesEstimate: foodUsesEstimate || foodKcal > 0,
+    cashDkk: Math.round(cashDkk),
+    cashTargetDkk,
+    cashRatio: Math.min(1, cashTargetDkk > 0 ? cashDkk / cashTargetDkk : 0),
+  };
+}
+
+export function evaluateChecklist(inventory, manualChecks, settings, days, nowDate = new Date()) {
+  const active = getActiveChecklist(settings);
+  const totals = computeStockTotals(inventory, settings, days, nowDate);
+  const manual = manualChecks || {};
+
+  const validItems = (inventory || []).filter((it) => {
+    if ((Number(it.count) || 0) <= 0) return false;
+    const exp = daysUntilExpiry(it.expiryDate, nowDate);
+    return exp === null || exp >= 0;
+  });
+
+  const rows = active.map((entry) => {
+    const linked = validItems.filter((it) => it.checklistId === entry.id);
+    const isManual = Boolean(manual[entry.id]);
+
+    let progress = 0;
+    let covered = false;
+    let autoCovered = false;
+    let statusText = "Mangler";
+
+    if (entry.kind === "water") {
+      progress = totals.waterRatio;
+      autoCovered = totals.waterLiters >= totals.waterTargetL;
+      covered = autoCovered || isManual;
+      statusText = `${formatDa(totals.waterLiters)} af ${formatDa(totals.waterTargetL)} L`;
+    } else if (entry.kind === "food") {
+      progress = totals.foodRatio;
+      autoCovered = totals.foodDays >= days;
+      covered = autoCovered || isManual;
+      statusText = `${formatDa(totals.foodDays)} af ${days} døgn`;
+    } else if (entry.kind === "cash") {
+      progress = totals.cashRatio;
+      autoCovered = totals.cashDkk >= totals.cashTargetDkk || linked.length > 0;
+      covered = autoCovered || isManual;
+      statusText = totals.cashDkk > 0
+        ? `${totals.cashDkk} af ${totals.cashTargetDkk} kr.`
+        : (covered ? "Dækket" : `Mål: ${totals.cashTargetDkk} kr.`);
+    } else {
+      autoCovered = linked.length > 0;
+      covered = autoCovered || isManual;
+      progress = covered ? 1 : 0;
+      statusText = autoCovered
+        ? `På lager (${linked.reduce((s, i) => s + (Number(i.count) || 0), 0)} stk.)`
+        : (isManual ? "Afkrydset manuelt" : "Mangler");
+    }
+
+    return {
+      ...entry,
+      linkedItems: linked,
+      isManual,
+      autoCovered,
+      covered,
+      progress: covered ? 1 : progress,
+      statusText,
+    };
+  });
+
+  const scoreSum = rows.reduce((acc, r) => acc + r.progress, 0);
+  const readinessScore = rows.length > 0 ? Math.round((scoreSum / rows.length) * 100) : 0;
+
+  const gaps = rows
+    .filter((r) => !r.covered)
+    .sort((a, b) => a.priority - b.priority || a.progress - b.progress);
+
+  return {
+    rows,
+    totals,
+    readinessScore,
+    topGaps: gaps.slice(0, 3),
+    allGaps: gaps,
+  };
+}
+
+export function getExpiryWatch(inventory, nowDate = new Date(), windowDays = 30) {
+  const expired = [];
+  const expiringSoon = [];
+  for (const item of inventory || []) {
+    if ((Number(item.count) || 0) <= 0) continue;
+    const d = daysUntilExpiry(item.expiryDate, nowDate);
+    if (d === null) continue;
+    if (d < 0) expired.push({ ...item, daysLeft: d });
+    else if (d <= windowDays) expiringSoon.push({ ...item, daysLeft: d });
+  }
+  expired.sort((a, b) => a.daysLeft - b.daysLeft);
+  expiringSoon.sort((a, b) => a.daysLeft - b.daysLeft);
+  return { expired, expiringSoon };
+}
+
+export function buildShoppingList(inventory, manualChecks, shoppingExtra, settings, days, nowDate = new Date()) {
+  const evaluation = evaluateChecklist(inventory, manualChecks, settings, days, nowDate);
+  const expiry = getExpiryWatch(inventory, nowDate, 30);
+  const list = [];
+  const seenKeys = new Set();
+
+  for (const gap of evaluation.allGaps) {
+    let label = gap.title;
+    if (gap.kind === "water") {
+      const missingL = Math.max(0, Number((evaluation.totals.waterTargetL - evaluation.totals.waterLiters).toFixed(1)));
+      label = `Drikkevand — mangler ${formatDa(missingL)} L`;
+    } else if (gap.kind === "food") {
+      const missingDays = Math.max(0, Number((days - evaluation.totals.foodDays).toFixed(1)));
+      label = `Langtidsholdbar mad — mangler ca. ${formatDa(missingDays)} døgn`;
+    } else if (gap.kind === "cash") {
+      const missingKr = Math.max(0, evaluation.totals.cashTargetDkk - evaluation.totals.cashDkk);
+      label = `Kontanter i små sedler/mønter — mangler ${missingKr} kr.`;
+    }
+    const key = `gap:${gap.id}`;
+    seenKeys.add(key);
+    list.push({
+      id: key,
+      sourceType: "gap",
+      checklistId: gap.id,
+      category: gap.category,
+      title: label,
+      reason: gap.priority === 1 ? "Vigtig mangel" : "Mangler på tjeklisten",
+      checked: false,
+    });
+  }
+
+  for (const exp of expiry.expired) {
+    const key = `expired:${exp.id}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    list.push({
+      id: key,
+      sourceType: "expired",
+      itemId: exp.id,
+      checklistId: exp.checklistId || "",
+      category: exp.category || "mad",
+      title: `Erstat: ${exp.name}`,
+      reason: `Udløbet ${exp.expiryDate}`,
+      checked: false,
+    });
+  }
+
+  for (const extra of shoppingExtra || []) {
+    list.push({
+      id: extra.id,
+      sourceType: extra.sourceType || "manual",
+      checklistId: extra.checklistId || "",
+      category: extra.category || "mad",
+      title: extra.title,
+      reason: extra.reason || "Tilføjet manuelt",
+      checked: Boolean(extra.checked),
+    });
+  }
+
+  return list;
+}
+
+export function isMonthlyCheckDue(lastCheckISO, nowDate = new Date()) {
+  const currentMonth = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}`;
+  if (!lastCheckISO) return true;
+  return String(lastCheckISO).slice(0, 7) !== currentMonth;
+}
+
+export function validateBackupPayload(payload) {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Ugyldig backup-fil: ikke et JSON-objekt.");
+  }
+  if (payload.app !== "beredskab") {
+    throw new Error("Ugyldig backup-fil: mangler app-identifikation.");
+  }
+  const requiredArrays = ["inventory", "barcodeCatalogue", "contacts", "shoppingExtra"];
+  for (const key of requiredArrays) {
+    if (!Array.isArray(payload[key])) {
+      throw new Error(`Ugyldig backup-fil: '${key}' skal være en liste.`);
+    }
+  }
+  if (!payload.settings || typeof payload.settings !== "object") {
+    throw new Error("Ugyldig backup-fil: mangler indstillinger.");
+  }
+  const validRegions = new Set(REGIONS.map((r) => r.id));
+  return {
+    app: "beredskab",
+    version: payload.version || "1.0.0",
+    exportedAt: payload.exportedAt || new Date().toISOString(),
+    settings: {
+      persons: Math.max(1, Number(payload.settings.persons) || 1),
+      hasPets: Boolean(payload.settings.hasPets),
+      targetDays: Number(payload.settings.targetDays) === 7 ? 7 : 3,
+      region: validRegions.has(payload.settings.region) ? payload.settings.region : "nordjylland",
+      meetingPlace: String(payload.settings.meetingPlace || ""),
+      lastMonthlyCheck: payload.settings.lastMonthlyCheck || null,
+    },
+    inventory: payload.inventory,
+    barcodeCatalogue: payload.barcodeCatalogue,
+    contacts: payload.contacts,
+    manualChecks: payload.manualChecks && typeof payload.manualChecks === "object" ? payload.manualChecks : {},
+    shoppingExtra: payload.shoppingExtra,
+    shoppingChecked: payload.shoppingChecked && typeof payload.shoppingChecked === "object" ? payload.shoppingChecked : {},
+  };
+}
+
+export function formatDa(num) {
+  const n = Number(num) || 0;
+  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(".", ",");
+}

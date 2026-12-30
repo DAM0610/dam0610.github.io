@@ -1,0 +1,223 @@
+// Stregkodescanner (native BarcodeDetector med fallback til lokal vendor/html5-qrcode.min.js)
+// + Open Food Facts opslag + billedskalering til lokal lagring.
+
+export async function downscaleImageFile(file, maxDim = 800, quality = 0.78) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = () => reject(new Error("Kunne ikke læse billedet."));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error("Kunne ikke indlæse filen."));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function fetchImageAsDataUrl(url, maxDim = 600) {
+  if (!url) return "";
+  try {
+    const res = await fetch(url, { mode: "cors" });
+    if (!res.ok) return "";
+    const blob = await res.blob();
+    return await downscaleImageFile(blob, maxDim, 0.75);
+  } catch {
+    return "";
+  }
+}
+
+export async function lookupOpenFoodFacts(barcode) {
+  const clean = String(barcode || "").replace(/[^0-9A-Za-z]/g, "");
+  if (!clean) return null;
+  if (!navigator.onLine) return null;
+
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    const res = await fetch(
+      `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(clean)}.json?fields=product_name,product_name_da,brands,quantity,product_quantity,product_quantity_unit,nutriments,image_front_small_url,categories_tags`,
+      { signal: ctrl.signal }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || data.status !== 1 || !data.product) return null;
+
+    const p = data.product;
+    const rawName = p.product_name_da || p.product_name || "";
+    const brand = p.brands ? String(p.brands).split(",")[0].trim() : "";
+    const name = rawName && brand && !rawName.toLowerCase().includes(brand.toLowerCase())
+      ? `${brand} — ${rawName}`
+      : (rawName || brand || "");
+
+    const cats = Array.isArray(p.categories_tags) ? p.categories_tags.join(" ") : "";
+    const isWater = /water|vand|mineral-water/i.test(cats) || /kildevand|mineralvand|drikkevand/i.test(name);
+
+    let amount = Number(p.product_quantity) || 0;
+    let unit = isWater ? "L" : "g";
+    const rawUnit = String(p.product_quantity_unit || "").toLowerCase();
+
+    if (isWater) {
+      if (rawUnit === "ml") { amount = Number((amount / 1000).toFixed(2)); unit = "L"; }
+      else if (rawUnit === "cl") { amount = Number((amount / 100).toFixed(2)); unit = "L"; }
+      else if (rawUnit === "l") { unit = "L"; }
+      else if (amount >= 100) { amount = Number((amount / 1000).toFixed(2)); unit = "L"; }
+    } else {
+      const kcal100 = Number(p.nutriments?.["energy-kcal_100g"] || p.nutriments?.["energy-kcal"]);
+      if (kcal100 > 0 && amount > 0 && (rawUnit === "g" || rawUnit === "ml" || !rawUnit)) {
+        amount = Math.round((kcal100 * amount) / 100);
+        unit = "kcal";
+      } else if (rawUnit === "kg") {
+        unit = "kg";
+      } else if (rawUnit === "g") {
+        unit = "g";
+      } else {
+        unit = "stk";
+        amount = 1;
+      }
+    }
+
+    const photo = await fetchImageAsDataUrl(p.image_front_small_url || "", 500);
+
+    return {
+      barcode: clean,
+      name,
+      category: isWater ? "vand" : "mad",
+      checklistId: isWater ? "vand_drikkevand" : "mad_lager",
+      amount: amount || 1,
+      unit,
+      photo,
+      source: "Open Food Facts",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export class CameraBarcodeScanner {
+  constructor(containerEl, onDetected, onStatus) {
+    this.containerEl = containerEl;
+    this.onDetected = onDetected;
+    this.onStatus = onStatus || (() => {});
+    this.running = false;
+    this.stream = null;
+    this.rafId = null;
+    this.html5Qr = null;
+  }
+
+  async start() {
+    this.stop();
+    this.running = true;
+
+    // 1. Prøv native BarcodeDetector hvor understøttet
+    if ("BarcodeDetector" in window && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        const wanted = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"].filter((f) => supported.includes(f));
+        if (wanted.length > 0) {
+          this.onStatus("Starter kamera (indbygget scanner)...");
+          const detector = new window.BarcodeDetector({ formats: wanted });
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: "environment" } },
+            audio: false,
+          });
+          this.stream = stream;
+          this.containerEl.innerHTML = "";
+          const video = document.createElement("video");
+          video.setAttribute("playsinline", "true");
+          video.muted = true;
+          video.srcObject = stream;
+          video.className = "scanner-video";
+          this.containerEl.appendChild(video);
+          await video.play();
+          this.onStatus("Hold stregkoden roligt i rammen.");
+
+          const tick = async () => {
+            if (!this.running) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                const val = codes[0].rawValue;
+                this.stop();
+                this.onDetected(val);
+                return;
+              }
+            } catch {
+              // Ignorer enkelt frame-fejl
+            }
+            this.rafId = requestAnimationFrame(tick);
+          };
+          this.rafId = requestAnimationFrame(tick);
+          return;
+        }
+      } catch {
+        // Fald tilbage til html5-qrcode
+      }
+    }
+
+    // 2. Fallback til lokalt bundlet html5-qrcode (virker også på iOS Safari og uden BarcodeDetector)
+    if (window.Html5Qrcode) {
+      try {
+        this.onStatus("Starter kamera...");
+        this.containerEl.innerHTML = "";
+        const readerId = "html5qr-reader-inner";
+        const div = document.createElement("div");
+        div.id = readerId;
+        this.containerEl.appendChild(div);
+
+        const qr = new window.Html5Qrcode(readerId);
+        this.html5Qr = qr;
+        await qr.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 240, height: 120 } },
+          (decodedText) => {
+            if (!this.running) return;
+            this.stop();
+            this.onDetected(decodedText);
+          },
+          () => {}
+        );
+        this.onStatus("Hold stregkoden roligt i rammen.");
+        return;
+      } catch (err) {
+        this.onStatus("Kameraet kunne ikke åbnes. Indtast stregkoden manuelt herunder.");
+        this.running = false;
+        return;
+      }
+    }
+
+    this.onStatus("Kamera-scanning understøttes ikke i denne browser. Indtast stregkoden manuelt.");
+    this.running = false;
+  }
+
+  stop() {
+    this.running = false;
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.stream) {
+      for (const track of this.stream.getTracks()) track.stop();
+      this.stream = null;
+    }
+    if (this.html5Qr) {
+      const q = this.html5Qr;
+      this.html5Qr = null;
+      q.stop().then(() => q.clear()).catch(() => {});
+    }
+    if (this.containerEl) {
+      this.containerEl.innerHTML = "";
+    }
+  }
+}
