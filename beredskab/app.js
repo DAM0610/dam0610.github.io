@@ -26,7 +26,7 @@ import {
   FOOD_GROUPS,
   classifyStockItem,
   suggestStockPlacement,
-  getStockView,
+  getStockView, getStockOverview, getStockGroup,
   getSoonExpiring,
   buildPlanCards,
 } from "./logic.js";
@@ -60,7 +60,11 @@ const ui = {
   activePlanId: ACTION_PLANS[0].id,
   contactsViewMode: "region",
   regionMenuOpen: false,
-  stockSection: "mad",
+  stockSection: "alt",
+  stockQuery: "",
+  stockSort: "kategori",
+  soonOpen: false,
+  crisisView: "oversigt",
   foodGroup: "alle",
   planStep: {},
   highlightId: "",
@@ -365,6 +369,8 @@ function renderHjem() {
 
   document.getElementById("btn-go-planer").addEventListener("click", () => {
     ui.tab = "planer";
+    ui.crisisView = "oversigt";
+    window.scrollTo({ top: 0 });
     render();
   });
 
@@ -406,36 +412,73 @@ function daysUntil(iso, now = new Date()) {
 
 function stockRow(it, opts = {}) {
   const exp = expiryLabel(it);
-  const place = classifyStockItem(it);
-  const groupName = place.section === "mad" ? (FOOD_GROUPS.find((g) => g.id === place.group)?.name || "") : "";
-  const where = opts.showWhere
-    ? (place.section === "mad" ? `Mad · ${groupName}` : place.section === "drikke" ? "Drikke" : "Udstyr")
-    : "";
+  const where = opts.showWhere ? getStockGroup(it).name : "";
+  const meta = itemMeta(it) + (where ? " · " + where : "");
   return `
     <li class="srow ${ui.highlightId === it.id ? "fresh" : ""}" data-item-row="${esc(it.id)}">
-      ${it.photo ? `<img class="item-thumb" src="${esc(it.photo)}" alt="">` : ""}
-      <button type="button" class="srow-main" data-edit-item="${esc(it.id)}" aria-label="Redigér ${esc(it.name)}">
-        <span class="srow-name">${esc(it.name || "Uden navn")}</span>
-        <span class="srow-meta tnum">${esc(itemMeta(it))}${where ? " · " + esc(where) : ""}</span>
+      <button type="button" class="srow-btn" data-edit-item="${esc(it.id)}" aria-label="Redigér ${esc(it.name || "Uden navn")}, ${esc(meta)}, ${esc(exp.text)}">
+        <span class="srow-main">
+          <span class="srow-name">${esc(it.name || "Uden navn")}</span>
+          <span class="srow-meta tnum">${esc(meta)}</span>
+        </span>
+        <span class="srow-exp tnum ${exp.cls}">${esc(exp.text)}</span>
       </button>
-      <span class="srow-exp tnum ${exp.cls}">${esc(exp.text)}</span>
-      <span class="srow-actions">
-        <button type="button" class="mini-btn" data-used-item="${esc(it.id)}">Brugt</button>
-        <button type="button" class="mini-btn danger" data-del-item="${esc(it.id)}" aria-label="Slet ${esc(it.name)}">Slet</button>
-      </span>
     </li>`;
+}
+
+function countLabel(n) {
+  return n === 1 ? "1 vare" : n + " varer";
+}
+
+function bindStockRows(root) {
+  root.querySelectorAll("[data-edit-item]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = ui.state.inventory.find((i) => i.id === btn.dataset.editItem);
+      if (item) openItemModal(item);
+    });
+  });
+}
+
+function stockResultsHtml() {
+  const section = ui.stockSection;
+  const overview = getStockOverview(ui.state.inventory, {
+    section, foodGroup: ui.foodGroup, query: ui.stockQuery, sort: ui.stockSort,
+  });
+  if (!overview.items.length) {
+    const emptyText = ui.stockQuery.trim()
+      ? `Ingen varer matcher "${esc(ui.stockQuery.trim())}".`
+      : section === "alt"
+        ? "Dit lager er tomt. Scan en vare eller tilføj en manuelt."
+        : section === "drikke"
+          ? "Ingen drikkevarer på lager endnu. Scan fx vand eller sodavand."
+          : section === "udstyr"
+            ? "Intet udstyr registreret endnu. Tilføj fx radio, lygte eller førstehjælp."
+            : "Ingen mad i denne kategori endnu. Scan en vare for at lægge den på lager.";
+    return `<section class="glass stock-list"><p class="empty">${emptyText}</p></section>`;
+  }
+  return overview.groups.map((g) => `
+    <section class="stock-group">
+      <div class="stock-group-head">
+        <h2>${esc(g.name)}</h2>
+        <span class="tnum">${countLabel(g.items.length)}</span>
+      </div>
+      <div class="glass stock-list">
+        <ul class="slist">${g.items.map((it) => stockRow(it, { showWhere: ui.stockSort !== "kategori" && section === "alt" })).join("")}</ul>
+      </div>
+    </section>`).join("");
 }
 
 function renderForraad() {
   const { settings, inventory, manualChecks, shoppingExtra, shoppingChecked } = ui.state;
   const days = settings.targetDays;
   const section = ui.stockSection;
-  const view = getStockView(inventory, section, ui.foodGroup);
+  const view = getStockView(inventory, "mad", "alle");
   const soon = getSoonExpiring(inventory, new Date(), 30);
+  const expiredCount = soon.filter((it) => it.daysLeft < 0).length;
   const evaluation = evaluateChecklist(inventory, manualChecks, settings, days);
   const shopList = buildShoppingList(inventory, manualChecks, shoppingExtra, settings, days);
   const uncheckedCount = shopList.filter((item) => !((shoppingChecked && shoppingChecked[item.id]) || item.checked)).length;
-  const sectionNames = { mad: "Mad", drikke: "Drikke", udstyr: "Udstyr" };
+  const sectionNames = { alt: "Alt", mad: "Mad", drikke: "Drikke", udstyr: "Udstyr" };
 
   const chips = section === "mad"
     ? `<div class="chips" role="group" aria-label="Madkategorier">
@@ -445,11 +488,12 @@ function renderForraad() {
       </div>`
     : "";
 
-  const emptyText = section === "drikke"
-    ? "Ingen drikkevarer på lager endnu. Scan fx vand eller sodavand."
-    : section === "udstyr"
-      ? "Intet udstyr registreret endnu. Tilføj fx radio, lygte eller førstehjælp."
-      : "Ingen mad i denne kategori endnu. Scan en vare for at lægge den på lager.";
+  let soonText = soon.length === 1
+    ? "1 vare udløber inden for 30 dage"
+    : `${soon.length} varer udløber inden for 30 dage`;
+  if (expiredCount > 0) {
+    soonText = `${countLabel(soon.length)} udløbet eller nær udløb`;
+  }
 
   mainEl.innerHTML = `
     <div class="stock">
@@ -458,39 +502,43 @@ function renderForraad() {
         <button type="button" class="btn-w head-scan" id="btn-scan-vare">Scan vare</button>
       </header>
 
-      <div class="seg seg3" role="group" aria-label="Vælg del af forrådet">
-        ${["mad", "drikke", "udstyr"].map((s) => `
+      <div class="seg seg4" role="group" aria-label="Vælg del af forrådet">
+        ${["alt", "mad", "drikke", "udstyr"].map((s) => `
           <button type="button" class="${section === s ? "on" : ""}" data-section="${s}" aria-pressed="${section === s}">${sectionNames[s]}</button>
         `).join("")}
       </div>
 
       ${soon.length > 0 ? `
-        <section class="glass soon" aria-label="Snart udløb">
-          <div class="haster-top">
-            <span class="lbl">Snart udløb</span>
-            <span class="cnt tnum">${soon.length === 1 ? "1 vare" : soon.length + " varer"} inden for 30 dage</span>
-          </div>
-          <ul class="slist">
-            ${soon.slice(0, 5).map((it) => stockRow(it, { showWhere: true })).join("")}
+        <section class="glass soon soon-compact" aria-label="Snart udløb">
+          <button type="button" class="soon-toggle" id="btn-soon-toggle" aria-expanded="${ui.soonOpen}" aria-controls="soon-list">
+            <span>${esc(soonText)}</span>
+            <span class="soon-action">${ui.soonOpen ? "Skjul" : "Vis"}</span>
+          </button>
+          <ul class="slist" id="soon-list" ${ui.soonOpen ? "" : "hidden"}>
+            ${soon.map((it) => stockRow(it, { showWhere: true })).join("")}
           </ul>
         </section>` : ""}
 
-      ${chips}
-
-      <div class="f-sum">
-        <span class="sec-lbl">${section === "mad" && ui.foodGroup !== "alle" ? esc(FOOD_GROUPS.find((g) => g.id === ui.foodGroup)?.name || "Mad") : sectionNames[section]}</span>
-        <span class="a tnum">${view.items.length === 1 ? "1 vare" : view.items.length + " varer"}</span>
+      <div class="stock-tools">
+        <input type="search" id="stock-search" class="input" placeholder="Søg i forråd" aria-label="Søg efter vare, kategori eller placering" autocomplete="off" enterkeyhint="search" value="${esc(ui.stockQuery)}">
+        <label class="sort-wrap">
+          <span class="sr-only">Sortér forråd</span>
+          <select id="stock-sort" class="select" aria-label="Sortér forråd">
+            <option value="kategori" ${ui.stockSort === "kategori" ? "selected" : ""}>Kategori</option>
+            <option value="dato" ${ui.stockSort === "dato" ? "selected" : ""}>Udløbsdato</option>
+            <option value="navn" ${ui.stockSort === "navn" ? "selected" : ""}>Navn</option>
+          </select>
+        </label>
       </div>
 
-      <section class="glass stock-list" aria-label="Varer på lager">
-        ${view.items.length === 0
-          ? `<p class="empty">${emptyText}</p>`
-          : `<ul class="slist">${view.items.map((it) => stockRow(it)).join("")}</ul>`}
-      </section>
+      ${chips}
+
+      <div id="stock-results">${stockResultsHtml()}</div>
+      <p class="sr-only" id="stock-live" role="status" aria-live="polite"></p>
 
       <div class="sub-actions">
         <button type="button" class="txt-btn" id="btn-add-manual">Tilføj vare manuelt</button>
-        ${section === "udstyr" ? '<button type="button" class="txt-btn" id="btn-open-checklist">Tjekliste for udstyr</button>' : ""}
+        ${section === "udstyr" || section === "alt" ? '<button type="button" class="txt-btn" id="btn-open-checklist">Tjekliste for udstyr</button>' : ""}
       </div>
 
       <section class="glass compact-list" aria-label="Parathed og indkøb">
@@ -509,6 +557,31 @@ function renderForraad() {
       </section>
     </div>
   `;
+
+  const results = document.getElementById("stock-results");
+  bindStockRows(mainEl);
+
+  const updateResults = () => {
+    results.innerHTML = stockResultsHtml();
+    bindStockRows(results);
+    const n = getStockOverview(ui.state.inventory, { section, foodGroup: ui.foodGroup, query: ui.stockQuery, sort: ui.stockSort }).items.length;
+    document.getElementById("stock-live").textContent = countLabel(n);
+  };
+  document.getElementById("stock-search").addEventListener("input", (e) => {
+    ui.stockQuery = e.target.value;
+    updateResults();
+  });
+  document.getElementById("stock-sort").addEventListener("change", (e) => {
+    ui.stockSort = e.target.value;
+    updateResults();
+  });
+  const soonToggle = document.getElementById("btn-soon-toggle");
+  if (soonToggle) soonToggle.addEventListener("click", () => {
+    ui.soonOpen = !ui.soonOpen;
+    soonToggle.setAttribute("aria-expanded", String(ui.soonOpen));
+    document.getElementById("soon-list").hidden = !ui.soonOpen;
+    soonToggle.querySelector(".soon-action").textContent = ui.soonOpen ? "Skjul" : "Vis";
+  });
 
   mainEl.querySelectorAll("[data-section]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -531,25 +604,6 @@ function renderForraad() {
       await reloadState();
     });
   });
-  mainEl.querySelectorAll("[data-edit-item]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const item = ui.state.inventory.find((i) => i.id === btn.dataset.editItem);
-      if (item) openItemModal(item);
-    });
-  });
-  mainEl.querySelectorAll("[data-used-item]").forEach((btn) => {
-    btn.addEventListener("click", () => handleMarkUsed(btn.dataset.usedItem));
-  });
-  mainEl.querySelectorAll("[data-del-item]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const item = ui.state.inventory.find((i) => i.id === btn.dataset.delItem);
-      if (!item) return;
-      if (!window.confirm(`Slet "${item.name}" fra forrådet?`)) return;
-      await deleteInventoryItem(item.id);
-      await reloadState();
-      showToast("Vare slettet.");
-    });
-  });
 
   document.getElementById("btn-scan-vare").addEventListener("click", openScannerModal);
   document.getElementById("btn-open-indkoeb").addEventListener("click", openShoppingModal);
@@ -558,7 +612,7 @@ function renderForraad() {
       ? { category: "vand", checklistId: "vand_drikkevand", stockSection: "drikke", unit: "L" }
       : section === "udstyr"
         ? { category: "stroem", stockSection: "udstyr" }
-        : { category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: ui.foodGroup !== "alle" ? ui.foodGroup : "" };
+        : { category: "mad", checklistId: "mad_lager", stockSection: "mad", foodGroup: section === "mad" && ui.foodGroup !== "alle" ? ui.foodGroup : "" };
     openItemModal(preset);
   });
   const checklistBtn = document.getElementById("btn-open-checklist");
@@ -723,7 +777,174 @@ function openShoppingModal() {
 // ============================================================
 // TAB 3: PLANER
 // ============================================================
+
+function bindCrisisBack() {
+  mainEl.querySelectorAll("[data-crisis-back]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ui.crisisView = "oversigt";
+      renderPlaner();
+      window.scrollTo({ top: 0 });
+    });
+  });
+}
+
 function renderPlaner() {
+  const view = ui.crisisView || "oversigt";
+  if (view === "plan") {
+    renderPlanCards();
+    return;
+  }
+  const shelters = ui.state.shelterPlaces || [];
+  if (view === "sirener" || view === "beskyttelsesrum") {
+    mainEl.innerHTML = `<div class="stack">
+      <header class="page-head">
+        <h1 class="page-title">${view === "sirener" ? "Sirener" : "Beskyttelsesrum"}</h1>
+        <button type="button" class="page-action" data-crisis-back>Kriseplan</button>
+      </header>
+      ${view === "sirener" ? sirenSectionHtml() : shelterSectionHtml()}
+      </div>`;
+    bindCrisisBack();
+    if (view === "beskyttelsesrum") bindShelterEvents();
+    return;
+  }
+  mainEl.innerHTML = `<div class="stack">
+    <header class="page-head">
+      <h1 class="page-title">Kriseplan</h1>
+      <span class="page-action">${esc(getRegionById(ui.state.settings.region).shortName)}</span>
+    </header>
+    <h2 class="crisis-label">Handleplaner</h2>
+    <section class="glass f-list" aria-label="Handleplaner">
+      ${ACTION_PLANS.map((p) => `
+        <button type="button" class="frow crisis-row" data-plan="${esc(p.id)}">
+          <span class="g-main">
+            <span class="crisis-title">${esc(p.title)}</span>
+            <span class="g-sub crisis-sub">${esc(p.subtitle)}</span>
+          </span>
+          <span class="v">Åbn</span>
+        </button>`).join("")}
+    </section>
+    <h2 class="crisis-label">Varsling og beskyttelse</h2>
+    <section class="glass f-list" aria-label="Varsling og beskyttelse">
+      <button type="button" class="frow crisis-row" data-crisis="beskyttelsesrum">
+        <span class="g-main">
+          <span class="crisis-title">Beskyttelsesrum</span>
+          <span class="g-sub crisis-sub">Vejledning og mine steder</span>
+        </span>
+        <span class="v">${shelters.length ? (shelters.length === 1 ? "1 sted" : shelters.length + " steder") : "Åbn"}</span>
+      </button>
+      <button type="button" class="frow crisis-row" data-crisis="sirener">
+        <span class="g-main">
+          <span class="crisis-title">Varslingssirener</span>
+          <span class="g-sub crisis-sub">Søg indenfor, luftalarm og afvarsling</span>
+        </span>
+        <span class="v">Åbn</span>
+      </button>
+    </section>
+  </div>`;
+  mainEl.querySelectorAll("[data-plan]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ui.activePlanId = btn.dataset.plan;
+      ui.crisisView = "plan";
+      renderPlaner();
+      window.scrollTo({ top: 0 });
+    });
+  });
+  mainEl.querySelectorAll("[data-crisis]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ui.crisisView = btn.dataset.crisis;
+      renderPlaner();
+      window.scrollTo({ top: 0 });
+    });
+  });
+}
+
+function sirenSectionHtml() {
+  return `
+      <section class="glass card-pad" id="sirener">
+
+        <p class="g-sub" style="margin-top:6px">De fysiske varslingssirener har tre signaler. Formen viser, hvordan tonen lyder.</p>
+        <ul class="g-list siren-list">
+          ${RADIO_INFO.sirens.map((s, i) => `
+            <li class="siren-item">
+              <div class="g-ttl">${esc(s.name)}</div>
+              ${sirenGraphic(i)}
+              <div class="g-sub">${esc(s.sound)}</div>
+              <div class="g-sub" style="color:#FFFFFF;margin-top:4px">${esc(s.action)}</div>
+            </li>
+          `).join("")}
+        </ul>
+        <div class="source-note">Kilde: ${esc(RADIO_INFO.sirenSource)}</div>
+      </section>
+
+`;
+}
+
+function shelterSectionHtml() {
+  const shelters = ui.state.shelterPlaces || [];
+  return `
+      <section class="glass card-pad" id="beskyttelsesrum">
+
+        <p class="g-sub">Der findes ingen samlet offentlig oversigt over beskyttelsesrum. Gem dine egne steder her, så de virker uden net.</p>
+        <ul class="g-list shelter-guide">
+          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Sikringsrum ligger typisk i kælderen under boligblokke opført mellem 1950 og 1994. Tjek BBR eller spørg ejer eller kommune.</div></div></li>
+          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Rummene er ikke klargjorte i fredstid. Hvis de skal bruges, informerer og skilter kommunen og det lokale redningsberedskab til nærmeste rum.</div></div></li>
+          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Ved luftalarm: søg dækning, hvis du ikke kan nå et beskyttelsesrum, og bliv der til der afvarsles.</div></div></li>
+        </ul>
+        <div class="f-sum" style="margin:12px 0 4px">
+          <span class="lbl">Mine steder</span>
+          <button type="button" class="txt-btn" id="btn-add-shelter">Tilføj sted</button>
+        </div>
+        ${shelters.length === 0
+          ? '<p class="g-sub">Ingen steder gemt endnu.</p>'
+          : `<ul class="g-list">
+              ${shelters.map((s) => `
+                <li class="g-row">
+                  <div class="g-main">
+                    <div class="g-ttl">${esc(s.name)}</div>
+                    ${s.address ? `<div class="g-sub">${esc(s.address)}</div>` : ""}
+                    ${s.note ? `<div class="g-sub">${esc(s.note)}</div>` : ""}
+                  </div>
+                  <div class="g-actions">
+                    <button type="button" class="btn-glass" data-edit-shelter="${esc(s.id)}">Redigér</button>
+                    <button type="button" class="btn-glass btn-danger-txt" data-del-shelter="${esc(s.id)}">Slet</button>
+                  </div>
+                </li>
+              `).join("")}
+            </ul>`}
+        <details class="links-more">
+          <summary>Links (kræver net)</summary>
+          <ul class="g-list">
+            ${SHELTER_INFO.links.map((l) => `
+              <li class="g-row">
+                <a class="g-ttl" href="${esc(l.url)}" target="_blank" rel="noopener" style="text-decoration:underline;text-underline-offset:3px">${esc(l.label)}</a>
+              </li>
+            `).join("")}
+          </ul>
+        </details>
+        <div class="source-note">Kilde: ${esc(SHELTER_INFO.source)}</div>
+      </section>
+`;
+}
+
+function bindShelterEvents() {
+  document.getElementById("btn-add-shelter").addEventListener("click", () => openShelterModal());
+  mainEl.querySelectorAll("[data-edit-shelter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const place = (ui.state.shelterPlaces || []).find((s) => s.id === btn.dataset.editShelter);
+      if (place) openShelterModal(place);
+    });
+  });
+  mainEl.querySelectorAll("[data-del-shelter]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const next = (ui.state.shelterPlaces || []).filter((s) => s.id !== btn.dataset.delShelter);
+      await setKv("shelterPlaces", next);
+      await reloadState();
+      showToast("Sted slettet.");
+    });
+  });
+}
+
+function renderPlanCards() {
   const { settings, inventory, manualChecks } = ui.state;
   const region = getRegionById(settings.region);
   const evaluation = evaluateChecklist(inventory, manualChecks, settings, settings.targetDays);
@@ -765,17 +986,16 @@ function renderPlaner() {
   mainEl.innerHTML = `
     <div class="stack">
       <header class="page-head">
-        <h1 class="page-title">Handleplaner</h1>
-        <span class="page-action">${esc(region.shortName)}</span>
+        <h1 class="page-title">Kriseplan</h1>
+        <button type="button" class="page-action" data-crisis-back>Alle planer</button>
       </header>
 
-      <div class="plan-pills" role="tablist" aria-label="Vælg krisescenarie">
-        ${ACTION_PLANS.map((p) => `
-          <button type="button" class="plan-pill ${p.id === plan.id ? "on" : ""}" data-plan="${esc(p.id)}" role="tab" aria-selected="${p.id === plan.id}">
-            <strong>${esc(p.title)}</strong>
-            <span>${esc(p.subtitle)}</span>
-          </button>
-        `).join("")}
+      <div class="crisis-current">
+        <div>
+          <h2>${esc(plan.title)}</h2>
+          <p class="g-sub">${esc(plan.subtitle)}</p>
+        </div>
+        <span class="g-sub">${esc(region.shortName)}</span>
       </div>
 
       <div class="phase-track" aria-label="Faser">
@@ -797,12 +1017,7 @@ function renderPlaner() {
     </div>
   `;
 
-  mainEl.querySelectorAll("[data-plan]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ui.activePlanId = btn.dataset.plan;
-      renderPlaner();
-    });
-  });
+  bindCrisisBack();
   const go = (delta) => {
     ui.planStep[plan.id] = Math.min(Math.max(0, idx + delta), cards.length - 1);
     renderPlaner();
@@ -863,7 +1078,7 @@ function renderKontakter() {
   const { settings, contacts } = ui.state;
   const region = getRegionById(settings.region);
   const fmRows = DR_FM_TABLE.filter((r) => r.regionId === region.id);
-  const shelters = ui.state.shelterPlaces || [];
+
 
   mainEl.innerHTML = `
     <div class="stack">
@@ -953,63 +1168,6 @@ function renderKontakter() {
         <div class="source-note">Kilde: ${esc(RADIO_INFO.source)}</div>
       </section>
 
-      <section class="glass card-pad" id="sirener">
-        <div class="lbl">Varslingssirener</div>
-        <p class="g-sub" style="margin-top:6px">De fysiske varslingssirener har tre signaler. Formen viser, hvordan tonen lyder.</p>
-        <ul class="g-list siren-list">
-          ${RADIO_INFO.sirens.map((s, i) => `
-            <li class="siren-item">
-              <div class="g-ttl">${esc(s.name)}</div>
-              ${sirenGraphic(i)}
-              <div class="g-sub">${esc(s.sound)}</div>
-              <div class="g-sub" style="color:#FFFFFF;margin-top:4px">${esc(s.action)}</div>
-            </li>
-          `).join("")}
-        </ul>
-        <div class="source-note">Kilde: ${esc(RADIO_INFO.sirenSource)}</div>
-      </section>
-
-      <section class="glass card-pad" id="beskyttelsesrum">
-        <div class="f-sum" style="margin:0 0 4px">
-          <span class="lbl">Beskyttelsesrum</span>
-          <button type="button" class="txt-btn" id="btn-add-shelter" style="min-height:36px">Tilføj sted</button>
-        </div>
-        <p class="g-sub">Der findes ingen samlet offentlig oversigt over beskyttelsesrum. Gem dine egne steder her, så de virker uden net.</p>
-        <ul class="g-list shelter-guide">
-          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Sikringsrum ligger typisk i kælderen under boligblokke opført mellem 1950 og 1994. Tjek BBR eller spørg ejer eller kommune.</div></div></li>
-          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Rummene er ikke klargjorte i fredstid. Hvis de skal bruges, informerer og skilter kommunen og det lokale redningsberedskab til nærmeste rum.</div></div></li>
-          <li class="g-row"><div class="g-main"><div class="g-sub" style="color:#FFFFFF">Ved luftalarm: søg dækning, hvis du ikke kan nå et beskyttelsesrum, og bliv der til der afvarsles.</div></div></li>
-        </ul>
-        <div class="lbl" style="margin-top:12px">Mine steder</div>
-        ${shelters.length === 0
-          ? '<p class="g-sub">Ingen steder gemt endnu.</p>'
-          : `<ul class="g-list">
-              ${shelters.map((s) => `
-                <li class="g-row">
-                  <div class="g-main">
-                    <div class="g-ttl">${esc(s.name)}</div>
-                    ${s.address ? `<div class="g-sub">${esc(s.address)}</div>` : ""}
-                    ${s.note ? `<div class="g-sub">${esc(s.note)}</div>` : ""}
-                  </div>
-                  <div class="g-actions">
-                    <button type="button" class="btn-glass" data-edit-shelter="${esc(s.id)}">Redigér</button>
-                    <button type="button" class="btn-glass btn-danger-txt" data-del-shelter="${esc(s.id)}">Slet</button>
-                  </div>
-                </li>
-              `).join("")}
-            </ul>`}
-        <details class="links-more">
-          <summary>Links (kræver net)</summary>
-          <ul class="g-list">
-            ${SHELTER_INFO.links.map((l) => `
-              <li class="g-row">
-                <a class="g-ttl" href="${esc(l.url)}" target="_blank" rel="noopener" style="text-decoration:underline;text-underline-offset:3px">${esc(l.label)}</a>
-              </li>
-            `).join("")}
-          </ul>
-        </details>
-        <div class="source-note">Kilde: ${esc(SHELTER_INFO.source)}</div>
-      </section>
     </div>
   `;
 
@@ -1043,21 +1201,6 @@ function renderKontakter() {
       await deleteContact(btn.dataset.delContact);
       await reloadState();
       showToast("Kontakt slettet.");
-    });
-  });
-  document.getElementById("btn-add-shelter").addEventListener("click", () => openShelterModal());
-  mainEl.querySelectorAll("[data-edit-shelter]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const place = (ui.state.shelterPlaces || []).find((s) => s.id === btn.dataset.editShelter);
-      if (place) openShelterModal(place);
-    });
-  });
-  mainEl.querySelectorAll("[data-del-shelter]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const next = (ui.state.shelterPlaces || []).filter((s) => s.id !== btn.dataset.delShelter);
-      await setKv("shelterPlaces", next);
-      await reloadState();
-      showToast("Sted slettet.");
     });
   });
 }
@@ -1229,6 +1372,13 @@ function openItemModal(initial = {}) {
 
   openModal(isEdit ? "Redigér vare" : fromScan ? "Gem scannet vare" : "Tilføj vare", `
     <form id="item-form" class="stack" novalidate>
+      ${isEdit ? `<div class="edit-actions">
+        <span class="g-sub">Antal nu: ${esc(initial.count ?? 1)} stk.</span>
+        <div class="btn-row">
+          <button type="button" class="btn-glass" id="btn-item-used">Brugt</button>
+          <button type="button" class="btn-glass btn-danger-txt" id="btn-item-del">Slet</button>
+        </div>
+      </div>` : ""}
       ${initial.barcode ? `<p class="g-sub tnum">Stregkode ${esc(initial.barcode)}</p>` : ""}
       ${fromScan ? '<p class="g-sub" id="lookup-status" role="status">Finder produktet...</p>' : ""}
       <div class="field">
@@ -1315,8 +1465,6 @@ function openItemModal(initial = {}) {
       <p class="g-sub form-error" id="item-error" role="alert" hidden></p>
       <div class="btn-row">
         <button type="submit" class="btn-primary">${isEdit ? "Gem ændringer" : "Gem i forråd"}</button>
-        ${isEdit ? '<button type="button" class="btn-glass" id="btn-item-used">Markér brugt</button>' : ""}
-        ${isEdit ? '<button type="button" class="btn-glass btn-danger-txt" id="btn-item-del">Slet vare</button>' : ""}
       </div>
     </form>
   `, (body) => {
@@ -1399,12 +1547,13 @@ function openItemModal(initial = {}) {
       closeModal();
       const place = classifyStockItem(item);
       ui.tab = "forraad";
-      ui.stockSection = place.section;
+      if (ui.stockSection !== "alt" && ui.stockSection !== place.section) ui.stockSection = "alt";
+      if (ui.stockQuery && !getStockOverview([item], { query: ui.stockQuery }).items.length) ui.stockQuery = "";
       if (place.section === "mad") ui.foodGroup = "alle";
       ui.highlightId = item.id;
       await reloadState();
-      showToast(isEdit ? "Vare opdateret." : `${item.name} er gemt under ${place.section === "mad" ? "Mad" : place.section === "drikke" ? "Drikke" : "Udstyr"}.`);
-      const row = document.querySelector(`[data-item-row="${CSS.escape(item.id)}"]`);
+      showToast(isEdit ? "Vare opdateret." : `${item.name} er gemt under ${getStockGroup(item).name}.`);
+      const row = document.querySelector(`#stock-results [data-item-row="${CSS.escape(item.id)}"]`);
       if (row) row.scrollIntoView({ block: "center" });
     });
 
@@ -1418,6 +1567,7 @@ function openItemModal(initial = {}) {
     const btnDel = body.querySelector("#btn-item-del");
     if (btnDel) {
       btnDel.addEventListener("click", async () => {
+        if (!window.confirm(`Slet "${initial.name || "varen"}" fra forrådet?`)) return;
         await deleteInventoryItem(initial.id);
         closeModal();
         await reloadState();
@@ -1571,6 +1721,7 @@ function bindShellEvents() {
   document.querySelectorAll(".glass-tabbar .t").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (ui.regionMenuOpen) closeRegionMenu();
+      if (btn.dataset.tab === "planer") ui.crisisView = "oversigt";
       ui.tab = btn.dataset.tab;
       render();
       window.scrollTo({ top: 0 });

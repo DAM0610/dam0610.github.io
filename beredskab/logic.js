@@ -609,3 +609,56 @@ export function buildPlanCards(plan) {
   cards.push({ kind: "udstyr", phase: "Udstyr", urgent: false });
   return cards;
 }
+
+
+// ============================================================
+// v8: samlet lageroversigt med søgning, gruppering og sortering
+// ============================================================
+export const STOCK_GROUPS = [
+  { id: "drikke", name: "Drikke" },
+  ...FOOD_GROUPS.filter((g) => g.id !== "andet").map((g) => ({ id: "mad_" + g.id, name: g.name })),
+  { id: "medicin", name: "Medicin og førstehjælp" },
+  { id: "stroem", name: "Lys og strøm" },
+  { id: "hygiejne", name: "Hygiejne" },
+  { id: "varme", name: "Varme" },
+  { id: "kommunikation", name: "Radio og kommunikation" },
+  { id: "betaling", name: "Kontanter og betaling" },
+  { id: "udstyr_mad", name: "Madlavning" },
+  { id: "dyr", name: "Dyr" },
+  { id: "andet", name: "Andet" },
+];
+
+export function getStockGroup(item) {
+  const place = classifyStockItem(item);
+  let id = "andet";
+  if (place.section === "drikke") id = "drikke";
+  else if (place.section === "mad") id = place.group === "andet" ? "andet" : "mad_" + place.group;
+  else if (item?.checklistId === "mad_tilberedning") id = "udstyr_mad";
+  else if (["medicin", "stroem", "hygiejne", "varme", "kommunikation", "betaling", "dyr"].includes(item?.category)) id = item.category;
+  return STOCK_GROUPS.find((g) => g.id === id) || STOCK_GROUPS[STOCK_GROUPS.length - 1];
+}
+
+function searchText(value) {
+  return String(value ?? "").toLocaleLowerCase("da-DK").normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+}
+
+export function getStockOverview(inventory, options = {}) {
+  const { section = "alt", foodGroup = "alle", query = "", sort = "kategori" } = options;
+  const terms = searchText(query).trim().split(/\s+/).filter(Boolean);
+  const sectionNames = { mad: "Mad", drikke: "Drikke", udstyr: "Udstyr" };
+  const live = (inventory || []).filter((it) => (Number(it.count) || 0) > 0);
+  const items = live.filter((it) => {
+    const place = classifyStockItem(it);
+    if (section !== "alt" && place.section !== section) return false;
+    if (section === "mad" && foodGroup !== "alle" && place.group !== foodGroup) return false;
+    if (!terms.length) return true;
+    const hay = searchText([it.name, it.location, it.barcode, getStockGroup(it).name, sectionNames[place.section]].join(" "));
+    return terms.every((t) => hay.includes(t));
+  });
+  const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), "da", { sensitivity: "base" });
+  const sorted = sort === "navn" ? [...items].sort(byName) : sortByExpiry(items);
+  const groups = sort === "kategori"
+    ? STOCK_GROUPS.map((g) => ({ ...g, items: sorted.filter((it) => getStockGroup(it).id === g.id) })).filter((g) => g.items.length > 0)
+    : (sorted.length ? [{ id: sort, name: sort === "navn" ? "Navn" : "Udløbsdato", items: sorted }] : []);
+  return { items: sorted, groups, total: live.length };
+}
