@@ -30,6 +30,7 @@ import {
   getStockGroup,
   getSoonExpiring,
   buildPlanCards,
+  renderPlanDetail,
   getFoodStock,
   productFilterId,
   knownBarcodeProduct,
@@ -1181,14 +1182,17 @@ function renderPlanCards() {
   const idx = Math.min(Math.max(0, ui.planStep[plan.id] || 0), cards.length - 1);
   const card = cards[idx];
   const checks = ui.state.planChecks || {};
-  const fmtStep = (text) => esc(text.replaceAll("{RADIO}", region.primaryRadio));
   const stepCards = cards.filter((c) => c.kind === "step");
   const doneCount = stepCards.filter((c, i) => checks[`${plan.id}:${cards.indexOf(c)}`]).length;
 
   const body = card.kind === "step"
     ? `
-      <div class="phase-label ${card.urgent ? "urgent" : ""}">${esc(card.phase)}, trin ${card.index} af ${card.total}</div>
-      <p class="step-text">${fmtStep(card.text)}</p>
+      <div class="plan-phase-row">
+        <span class="phase-label ${card.urgent ? "urgent" : ""}">${esc(card.phase)}</span>
+        <span class="plan-step-count tnum">Trin ${esc(card.index)} af ${esc(card.total)}</span>
+      </div>
+      <h2 class="step-title">${esc(String(card.title).split("{RADIO}").join(region.primaryRadio || ""))}</h2>
+      <div class="step-content">${renderPlanDetail(card, region.primaryRadio)}</div>
       <button type="button" class="check-step ${checks[`${plan.id}:${idx}`] ? "done" : ""}" id="btn-step-check" aria-pressed="${Boolean(checks[`${plan.id}:${idx}`])}">
         ${checks[`${plan.id}:${idx}`] ? "Klaret" : "Markér trin som klaret"}
       </button>`
@@ -1196,10 +1200,10 @@ function renderPlanCards() {
       <div class="phase-label">Udstyr</div>
       <ul class="g-list">
         ${linkedRows.map((row) => `
-          <li class="g-row">
+          <li class="g-row plan-gear-row">
             <div class="g-main">
-              <div class="g-ttl">${esc(row.title)}</div>
-              <div class="g-sub" style="color:${row.covered ? "var(--sage)" : "var(--warm)"}">${esc(row.statusText)}</div>
+              <div class="plan-gear-title">${esc(row.title)}</div>
+              <div class="plan-gear-status" style="color:${row.covered ? "var(--sage)" : "var(--warm)"}">${esc(row.statusText)}</div>
             </div>
             <button type="button" class="btn-glass" data-go-area="${esc(row.category)}">Se</button>
           </li>

@@ -506,27 +506,29 @@ export const SHELTER_INFO = {
   source: "Styrelsen for Samfundssikkerhed (samsik.dk) & Nordjyllands Beredskab",
 };
 
+// Hvert trin: title er en kort handling, detail forklarer den. detail kan have en punktliste i items.
+// emphasis angiver højst to tekststykker i detail, som vises med fed skrift.
 export const ACTION_PLANS = [
   {
     id: "stroemsvigt",
     title: "Strømsvigt",
     subtitle: "El, varme og evt. vand/toilet er ude",
     source: "Forberedt på kriser (2026), s. 9–10 og 14; kriseinformation.dk",
-    linkedChecklistIds: ["stroem_powerbank", "stroem_lommelygte", "stroem_batterier", "komm_radio", "varme_taepper", "hygiejne_poser"],
+    linkedChecklistIds: ["stroem_powerbank","stroem_lommelygte","stroem_batterier","komm_radio","varme_taepper","hygiejne_poser"],
     now: [
-      "Tænd FM-radioen på DR P4 for officielle meldinger ({RADIO}).",
-      "Brug lommelygte frem for stearinlys. Sæt mobilen på strømbesparelse og skru ned for lysstyrken.",
-      "Hold køleskab og fryser lukket, så kulden bevares længst muligt.",
+      { title: "Lyt til DR P4", detail: "Tænd FM-radioen for at høre officielle meldinger på {RADIO}.", emphasis: ["{RADIO}"] },
+      { title: "Spar på strømmen", detail: "Brug lommelygte frem for stearinlys. Sæt mobilen på strømbesparelse, og skru ned for lysstyrken.", emphasis: ["lommelygte frem for stearinlys"] },
+      { title: "Hold køleskab og fryser lukket", detail: "Lukkede låger bevarer kulden længst muligt." },
     ],
     firstHour: [
-      "Saml varme tæpper, dyner og varmt tøj, hvis varmen også forsvinder. Ophold dig primært i ét rum.",
-      "Tjek om vand og toilet virker. Hvis toilettet ikke kan skylle ud: spænd en solid affaldspose ud over toiletkummen til afføring (du kan tisse i kummen uden at skylle, men læg ikke papir i).",
-      "Send kun korte tekstbeskeder (SMS) til nærmeste — undgå videokald og store filer for ikke at belaste nettet.",
+      { title: "Saml tæpper og tøj", detail: "Hvis varmen også forsvinder, så find varme tæpper, dyner og varmt tøj frem. Ophold dig primært i ét rum.", emphasis: ["ét rum"] },
+      { title: "Tjek vand og toilet", detail: { text: "Hvis toilettet ikke kan skylle ud:", items: ["Spænd en solid affaldspose ud over toiletkummen til afføring.","Du kan tisse i kummen uden at skylle, men læg ikke papir i."] }, emphasis: ["læg ikke papir i"] },
+      { title: "Send korte tekstbeskeder", detail: "Send kun korte tekstbeskeder (SMS) til dine nærmeste. Undgå videokald og store filer, så du ikke belaster nettet.", emphasis: ["SMS"] },
     ],
     threeDays: [
-      "Brug powerbanks sparsomt til nødvendig kommunikation og lyt til DR P4 med jævne mellemrum.",
-      "Tilbered kun mad på stormkøkken eller grill udendørs — aldrig indendørs pga. fare for kulilteforgiftning.",
-      "Brug håndsprit, hvis vandet svigter. Brug aldrig affaldsskakt til toiletposer — bær posen ned i restaffaldscontaineren.",
+      { title: "Brug powerbanks sparsomt", detail: "Gem strømmen til nødvendig kommunikation. Lyt til DR P4 med jævne mellemrum.", emphasis: ["nødvendig kommunikation"] },
+      { title: "Tilbered mad udendørs", detail: "Brug stormkøkken eller grill udendørs. Brug dem aldrig indendørs på grund af faren for kulilteforgiftning.", emphasis: ["aldrig indendørs"] },
+      { title: "Sørg for hygiejnen", detail: "Brug håndsprit, hvis vandet svigter. Bær toiletposer ned i restaffaldscontaineren, og brug aldrig affaldsskakten.", emphasis: ["aldrig affaldsskakten"] },
     ],
   },
   {
@@ -534,19 +536,19 @@ export const ACTION_PLANS = [
     title: "Luftalarm eller farlig drone",
     subtitle: "Hurtigt faldende sirene eller S!RENEN-besked",
     source: "Forberedt på kriser (2026), s. 15–17; kriseinformation.dk",
-    linkedChecklistIds: ["komm_radio", "stroem_powerbank", "stroem_lommelygte", "vand_drikkevand", "medicin_foerstehjaelp"],
+    linkedChecklistIds: ["komm_radio","stroem_powerbank","stroem_lommelygte","vand_drikkevand","medicin_foerstehjaelp"],
     now: [
-      "Indendørs: Søg straks mod midten af bygningen, væk fra vinduer, glas og døre — gerne bag to vægge.",
-      "Udendørs: Kom indenfor inden for få minutter. Kan du ikke det, så søg væk fra biler, vinduer og brændbart, find dækning bag en solid mur eller i en grøft, læg dig på jorden og beskyt hovedet.",
-      "Tag telefon, vand og eventuel vigtig medicin med, hvis det er inden for rækkevidde — forsink ikke dækning.",
+      { title: "Søg dækning indendørs", detail: "Gå straks mod midten af bygningen, væk fra vinduer, glas og døre. Stil dig gerne bag to vægge.", emphasis: ["to vægge"] },
+      { title: "Kom hurtigt indenfor", detail: { text: "Kom indenfor inden for få minutter. Kan du ikke det:", items: ["Gå væk fra biler, vinduer og brændbart.","Find dækning bag en solid mur eller i en grøft.","Læg dig på jorden, og beskyt hovedet."] }, emphasis: ["få minutter"] },
+      { title: "Tag det vigtigste med", detail: "Tag telefon, vand og eventuel vigtig medicin med, hvis det er inden for rækkevidde. Forsink ikke din dækning.", emphasis: ["Forsink ikke"] },
     ],
     firstHour: [
-      "Bliv i dækning, indtil myndighederne afvarsler via S!RENEN på mobilen, de fysiske sirener (én lang tone på 45 sek.) eller DR, TV 2 og TV 2-regionerne.",
-      "Følg beredskabsmeddelelser på DR P4 ({RADIO}) eller TV 2. Del ikke ubekræftede rygter på sociale medier.",
+      { title: "Bliv i dækning", detail: { text: "Vent, indtil myndighederne afvarsler gennem:", items: ["S!RENEN på mobilen","De fysiske sirener (én lang tone på 45 sekunder)","DR, TV 2 og TV 2-regionerne"] }, emphasis: ["45 sekunder"] },
+      { title: "Følg officielle meldinger", detail: "Følg beredskabsmeddelelser på DR P4 ({RADIO}) eller TV 2. Del ikke ubekræftede rygter på sociale medier.", emphasis: ["DR P4 ({RADIO})"] },
     ],
     threeDays: [
-      "Forlad først dit tilflugtssted ved officiel afvarsling (»Myndighederne afvarsler luftalarm. Du kan nu forlade dit tilflugtssted.«).",
-      "Hold FM-radio og mobil opladet i tilfælde af nye varslinger, og tjek op på naboer eller pårørende, når det er sikkert.",
+      { title: "Vent på officiel afvarsling", detail: "Forlad først dit tilflugtssted ved officiel afvarsling: »Myndighederne afvarsler luftalarm. Du kan nu forlade dit tilflugtssted.«", emphasis: ["officiel afvarsling"] },
+      { title: "Vær klar på nye varslinger", detail: "Hold FM-radio og mobil opladet. Tjek op på naboer eller pårørende, når det er sikkert.", emphasis: ["når det er sikkert"] },
     ],
   },
   {
@@ -554,20 +556,20 @@ export const ACTION_PLANS = [
     title: "Svigt i net, mobil og betaling",
     subtitle: "Internet, mobilnet eller kortterminaler er nede",
     source: "Forberedt på kriser (2026), s. 10, 14, 18–21",
-    linkedChecklistIds: ["betaling_kort", "betaling_kontanter", "betaling_mobilbank", "komm_radio", "komm_liste", "komm_aftaler"],
+    linkedChecklistIds: ["betaling_kort","betaling_kontanter","betaling_mobilbank","komm_radio","komm_liste","komm_aftaler"],
     now: [
-      "Skift til FM-radio på DR P4 ({RADIO}) for verificerede nyheder og myndighedsmeldinger.",
-      "Hav fysiske betalingskort af to forskellige mærker klar og husk PIN-koder (offline-betalinger kræver normalt PIN).",
-      "Brug kontanter i mønter og små sedler, hvis kortterminaler ikke tager imod.",
+      { title: "Skift til FM-radio", detail: "Lyt til DR P4 ({RADIO}) for verificerede nyheder og myndighedsmeldinger.", emphasis: ["{RADIO}"] },
+      { title: "Hav betalingskort klar", detail: "Hav fysiske betalingskort af to forskellige mærker klar. Husk dine PIN-koder, da offline-betalinger normalt kræver PIN.", emphasis: ["to forskellige mærker","PIN-koder"] },
+      { title: "Brug kontanter ved behov", detail: "Brug mønter og små sedler, hvis kortterminaler ikke tager imod.", emphasis: ["mønter og små sedler"] },
     ],
     firstHour: [
-      "Hvis mobilnettet kun delvist virker: send korte tekstbeskeder frem for opkald og videokald.",
-      "Brug din nedskrevne kontaktliste og jeres aftalte mødested, hvis telefonen ikke kan nå dine nærmeste.",
-      "Vær ekstra kritisk over for rygter: tjek altid afsender og hold dig til DR, TV 2 og myndighederne.",
+      { title: "Send korte tekstbeskeder", detail: "Hvis mobilnettet kun delvist virker, så send korte beskeder frem for at ringe eller bruge videokald." },
+      { title: "Brug nedskrevne kontakter", detail: "Brug din nedskrevne kontaktliste og jeres aftalte mødested, hvis du ikke kan nå dine nærmeste på telefonen.", emphasis: ["aftalte mødested"] },
+      { title: "Tjek afsenderen af rygter", detail: "Vær ekstra kritisk over for rygter. Hold dig til DR, TV 2 og myndighederne.", emphasis: ["DR, TV 2 og myndighederne"] },
     ],
     threeDays: [
-      "Prioritér kontanter til det mest nødvendige, da du allerede har mad og vand til 3 døgn hjemme.",
-      "Ved mistanke om digital svindel eller cyberangreb: kontakt Cyberhotline på 33 37 00 37, når telefonnettet virker.",
+      { title: "Prioritér dine kontanter", detail: "Brug kontanter til det mest nødvendige, da du allerede har mad og vand til 3 døgn hjemme.", emphasis: ["3 døgn"] },
+      { title: "Kontakt Cyberhotline ved mistanke", detail: "Ved mistanke om digital svindel eller cyberangreb: ring til 33 37 00 37, når telefonnettet virker.", emphasis: ["33 37 00 37"] },
     ],
   },
   {
@@ -575,19 +577,19 @@ export const ACTION_PLANS = [
     title: "Ekstremt vejr eller stormflod",
     subtitle: "Orkan, skybrud eller oversvømmelse fra havet",
     source: "DMI (dmi.dk/varsler/ekstremt-vejr); Beredskabsstyrelsen (brs.dk); Forberedt på kriser (2026), s. 14",
-    linkedChecklistIds: ["vand_drikkevand", "mad_lager", "stroem_lommelygte", "stroem_powerbank", "komm_radio", "varme_taepper"],
+    linkedChecklistIds: ["vand_drikkevand","mad_lager","stroem_lommelygte","stroem_powerbank","komm_radio","varme_taepper"],
     now: [
-      "Søg inden døre, luk vinduer og døre, og undgå unødig udkørsel (følg politiets og DMI's varsler).",
-      "Ved risiko for oversvømmelse/stormflod: dæk døre, skakter, gulvafløb og toilet af med kraftig plast og sandsække, hvis muligt, og flyt værdier op fra kældre.",
-      "Hold dig væk fra oversvømmede viadukter, kældre og lavtliggende områder.",
+      { title: "Søg indendørs", detail: "Luk vinduer og døre, og undgå unødig udkørsel. Følg politiets og DMI's varsler.", emphasis: ["politiets og DMI's varsler"] },
+      { title: "Sikr boligen mod oversvømmelse", detail: { text: "Ved risiko for oversvømmelse eller stormflod:", items: ["Dæk døre, skakter, gulvafløb og toilet af med kraftig plast og sandsække, hvis muligt.","Flyt værdier op fra kældre."] }, emphasis: ["kraftig plast og sandsække"] },
+      { title: "Undgå oversvømmede områder", detail: "Hold dig væk fra oversvømmede viadukter, kældre og lavtliggende områder." },
     ],
     firstHour: [
-      "Gør klar til muligt strømsvigt: hav lommelygte, opladet powerbank og FM-radio ({RADIO}) ved hånden.",
-      "Husk at hjælpen kan være forsinket under farligt vejr — ring kun 1-1-2 ved akut livstruende fare.",
+      { title: "Gør klar til strømsvigt", detail: { text: "Hav disse ting ved hånden:", items: ["Lommelygte","Opladet powerbank","FM-radio ({RADIO})"] }, emphasis: ["{RADIO}"] },
+      { title: "Ring kun 112 ved livsfare", detail: "Hjælpen kan være forsinket under farligt vejr. Ring kun 112 ved akut livstruende fare.", emphasis: ["112"] },
     ],
     threeDays: [
-      "Tjek op på naboer, når det kan ske uden at udsætte dig selv for fare.",
-      "Efter skybrud og oversvømmelse: vær opmærksom på eventuel kogeanbefaling for drikkevand fra kommunen eller vandværket.",
+      { title: "Tjek op på naboer", detail: "Gør det kun, når det kan ske uden at udsætte dig selv for fare.", emphasis: ["uden at udsætte dig selv for fare"] },
+      { title: "Tjek meldinger om drikkevand", detail: "Efter skybrud og oversvømmelse skal du være opmærksom på en eventuel kogeanbefaling fra kommunen eller vandværket.", emphasis: ["kogeanbefaling"] },
     ],
   },
   {
@@ -595,19 +597,19 @@ export const ACTION_PLANS = [
     title: "Svigt i vandforsyningen",
     subtitle: "Intet vand i hanen eller forurenet drikkevand",
     source: "Forberedt på kriser (2026), s. 6 og 9–10; Fødevarestyrelsen (foedevarestyrelsen.dk)",
-    linkedChecklistIds: ["vand_drikkevand", "hygiejne_desinfektion", "hygiejne_vaadservietter", "hygiejne_poser", "hygiejne_toiletpapir"],
+    linkedChecklistIds: ["vand_drikkevand","hygiejne_desinfektion","hygiejne_vaadservietter","hygiejne_poser","hygiejne_toiletpapir"],
     now: [
-      "Brug dit lagrede drikkevand (beregnet til 3 liter pr. person pr. døgn).",
-      "Hvis vandet løber, men der meldes om bakterieforurening: følg myndighedernes anvisning og kog alt vand til drikke og madlavning, eller brug rent flaskevand.",
-      "Brug hånddesinfektion og vådservietter i stedet for vand til håndvask og hygiejne.",
+      { title: "Brug lagret drikkevand", detail: "Dit lager er beregnet til 3 liter pr. person pr. døgn.", emphasis: ["3 liter pr. person pr. døgn"] },
+      { title: "Følg råd om drikkevandet", detail: "Hvis vandet løber, men der meldes om bakterieforurening, så følg myndighedernes anvisning. Kog alt vand til drikke og madlavning, eller brug rent flaskevand.", emphasis: ["Kog alt vand","rent flaskevand"] },
+      { title: "Hold hygiejnen uden vand", detail: "Brug hånddesinfektion og vådservietter i stedet for vand til håndvask og hygiejne." },
     ],
     firstHour: [
-      "Følg udmeldinger fra din kommune / dit lokale vandværk og DR P4 ({RADIO}) om årsag og evt. nødvandposter.",
-      "Hvis toilettet ikke kan skylle: brug solid affaldspose over kummen til afføring og smid den i restaffald (ikke affaldsskakt).",
+      { title: "Følg lokale udmeldinger", detail: "Få information om årsagen og eventuelle nødvandposter fra din kommune, dit lokale vandværk og DR P4 ({RADIO}).", emphasis: ["nødvandposter","{RADIO}"] },
+      { title: "Brug pose i toilettet", detail: "Hvis toilettet ikke kan skylle, så spænd en solid affaldspose over kummen til afføring. Smid posen i restaffald, ikke i affaldsskakten.", emphasis: ["restaffald"] },
     ],
     threeDays: [
-      "Rationér dit lagrede vand til drikke, mad og evt. kæledyr. Vælg spiseklar mad, der ikke kræver kogevand.",
-      "Søg læge ved vedvarende diarré, opkast, feber eller blod i afføringen efter mistanke om forurenet vand.",
+      { title: "Rationér dit lagrede vand", detail: "Brug vandet til drikke, mad og eventuelle kæledyr. Vælg spiseklar mad, der ikke kræver kogevand.", emphasis: ["spiseklar mad"] },
+      { title: "Søg læge ved symptomer", detail: { text: "Kontakt en læge ved vedvarende symptomer efter mistanke om forurenet vand:", items: ["Diarré","Opkast","Feber","Blod i afføringen"] } },
     ],
   },
   {
@@ -615,19 +617,19 @@ export const ACTION_PLANS = [
     title: "Evakuering",
     subtitle: "Hvis myndighederne beder dig forlade boligen",
     source: "Forberedt på kriser (2026), s. 5, 10, 12, 14; Politiets kriseinformation (politi.dk)",
-    linkedChecklistIds: ["medicin_fast", "betaling_kort", "betaling_kontanter", "komm_liste", "stroem_powerbank", "vand_drikkevand", "varme_toej"],
+    linkedChecklistIds: ["medicin_fast","betaling_kort","betaling_kontanter","komm_liste","stroem_powerbank","vand_drikkevand","varme_toej"],
     now: [
-      "Følg altid politiets og myndighedernes anvisninger om rute og samlingssted — lyt til DR P4 ({RADIO}) eller S!RENEN.",
-      "Grib det vigtigste: ID/pas, fysiske betalingskort + kontanter, fast medicin (7 døgn), mobil + powerbank, varmt tøj, vandflasker og din kontaktliste.",
-      "Luk vinduer og døre og sluk åben ild/kogeplader, hvis tiden tillader det.",
+      { title: "Følg myndighedernes anvisninger", detail: "Følg altid politiets og myndighedernes anvisninger om rute og samlingssted. Lyt til DR P4 ({RADIO}) eller S!RENEN.", emphasis: ["rute og samlingssted","{RADIO}"] },
+      { title: "Tag det vigtigste med", detail: { text: "Grib disse ting:", items: ["ID eller pas","Fysiske betalingskort og kontanter","Fast medicin til 7 døgn","Mobil og powerbank","Varmt tøj og vandflasker","Din kontaktliste"] }, emphasis: ["7 døgn"] },
+      { title: "Sikr boligen før afgang", detail: "Hvis tiden tillader det, så luk vinduer og døre. Sluk åben ild og kogeplader.", emphasis: ["åben ild og kogeplader"] },
     ],
     firstHour: [
-      "Send én kort tekstbesked (SMS) til din nærmeste kontakt om, at du er i sikkerhed, og hvor du er på vej hen.",
-      "Tjek om en sårbar nabo i opgangen har fået beskeden og har brug for hjælp til at komme ud, hvis du har overskud.",
+      { title: "Send en kort SMS", detail: "Send én kort tekstbesked til din nærmeste kontakt. Skriv, at du er i sikkerhed, og hvor du er på vej hen.", emphasis: ["én kort tekstbesked"] },
+      { title: "Tjek op på naboer", detail: "Hvis du har overskud, så tjek om en sårbar nabo i opgangen har fået beskeden. Se, om naboen har brug for hjælp til at komme ud." },
     ],
     threeDays: [
-      "Hold dig løbende orienteret via DR, TV 2 eller politiet om, hvornår det er sikkert at vende tilbage til boligen.",
-      "Følg lokale anvisninger på evakueringsstedet og spar på batteriet på telefonen.",
+      { title: "Afvent sikker tilbagevenden", detail: "Hold dig løbende orienteret via DR, TV 2 eller politiet om, hvornår det er sikkert at vende tilbage til boligen.", emphasis: ["DR, TV 2 eller politiet"] },
+      { title: "Følg lokale anvisninger", detail: "Følg anvisningerne på evakueringsstedet. Spar på batteriet i telefonen.", emphasis: ["Spar på batteriet"] },
     ],
   },
 ];

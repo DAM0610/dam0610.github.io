@@ -632,7 +632,10 @@ export function buildPlanCards(plan) {
     ["De første 3 døgn", plan?.threeDays || [], false],
   ];
   for (const [label, steps, urgent] of phases) {
-    steps.forEach((text, i) => cards.push({ kind: "step", phase: label, urgent, text, index: i + 1, total: steps.length }));
+    steps.forEach((step, i) => {
+      const s = typeof step === "string" ? { title: "", detail: step } : (step || {});
+      cards.push({ kind: "step", phase: label, urgent, title: s.title || "", detail: s.detail || "", emphasis: s.emphasis || [], index: i + 1, total: steps.length });
+    });
   }
   cards.push({ kind: "udstyr", phase: "Udstyr", urgent: false });
   return cards;
@@ -903,3 +906,44 @@ export function getRenewalList(inventory, now = new Date()) {
 }
 
 function isPlainWater(name) { return /^ *(vand|water|postevand|hanevand)( |$)/i.test(String(name ?? '')); }
+
+
+// Planindhold vises altid som escapet tekst. Kun valgte fremhævninger bliver til <strong>.
+function escapePlanHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll(String.fromCharCode(34), "&quot;")
+    .replaceAll(String.fromCharCode(39), "&#39;");
+}
+
+export function renderPlanDetail(step, radio = "") {
+  const fill = (value) => String(value ?? "").split("{RADIO}").join(String(radio ?? ""));
+  const raw = step?.emphasis;
+  const terms = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter(Boolean).slice(0, 2).map(fill);
+  const used = new Set();
+  const inline = (value) => {
+    const s = fill(value);
+    let html = "", plain = "";
+    for (let i = 0; i < s.length;) {
+      const k = terms.findIndex((t, n) => t && !used.has(n) && s.startsWith(t, i));
+      if (k >= 0) {
+        html += escapePlanHtml(plain) + "<strong>" + escapePlanHtml(terms[k]) + "</strong>";
+        plain = "";
+        used.add(k);
+        i += terms[k].length;
+      } else {
+        plain += s[i++];
+      }
+    }
+    return html + escapePlanHtml(plain);
+  };
+  const d = step?.detail;
+  const structured = d && typeof d === "object";
+  const text = structured ? d.text : d;
+  const items = structured && Array.isArray(d.items) ? d.items : [];
+  const paragraph = text ? '<p class="step-detail">' + inline(text) + "</p>" : "";
+  const list = items.length ? '<ul class="step-list">' + items.map((it) => "<li>" + inline(it) + "</li>").join("") + "</ul>" : "";
+  return paragraph + list;
+}

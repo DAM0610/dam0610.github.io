@@ -1381,3 +1381,22 @@ html { overscroll-behavior-x: none; }
 .equip-empty { margin: 4px 16px 16px; }
 .haster .hrow[data-open-item] .v { white-space: nowrap; flex-shrink: 0; }
 .stock-search { margin-bottom: 4px; }
+
+/* ---------- v11: læsbare trin i Kriseplan ---------- */
+.plan-phase-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+.plan-phase-row .phase-label, .action-card > .phase-label { margin: 0; }
+.action-card > .phase-label { margin-bottom: 12px; }
+.plan-phase-row .phase-label.urgent { background: var(--salmon); color: #0B252E; padding: 5px 10px; border-radius: 999px; font-weight: 800; }
+.plan-step-count { font-size: 12px; font-weight: 400; color: var(--text-muted); letter-spacing: 0; text-transform: none; }
+.step-title { margin: 0; font-size: 28px; line-height: 1.15; font-weight: 750; letter-spacing: -0.025em; color: #fff; overflow-wrap: anywhere; }
+.step-content { margin-top: 16px; font-size: 16px; line-height: 1.65; font-weight: 400; color: rgba(255, 255, 255, 0.88); overflow-wrap: anywhere; }
+.step-detail { margin: 0; }
+.step-content strong { font-weight: 700; color: #fff; }
+.step-list { margin: 10px 0 0; padding-left: 22px; list-style: disc; }
+.step-list li + li { margin-top: 6px; }
+.plan-gear-row { padding-top: 14px; padding-bottom: 14px; }
+.plan-gear-title { font-size: 18px; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; color: #fff; }
+.plan-gear-status { margin-top: 6px; font-size: 14px; line-height: 1.5; font-weight: 400; }
+@media (max-width: 370px) {
+  .step-title { font-size: 26px; }
+}
