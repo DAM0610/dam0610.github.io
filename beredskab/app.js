@@ -11,6 +11,7 @@ import {
   ACTION_PLANS,
 } from "./data.js";
 import {
+  computeStockTotals,
   getRegionById,
   normalizeRegionId,
   getRegionEmergencyInfo,
@@ -32,6 +33,11 @@ import {
   buildPlanCards,
   renderPlanDetail,
   getFoodStock,
+  getGroupedFoodStock,
+  computeNutritionTotals,
+  MACROS,
+  nutrientNumber,
+  storedMacros,
   productFilterId,
   knownBarcodeProduct,
   kcalFromOFF,
@@ -728,7 +734,7 @@ function stockRow(it, opts = {}) {
           <span class="srow-name">${esc(it.name || "Uden navn")}</span>
           <span class="srow-meta tnum">${esc(meta)}</span>
         </span>
-        ${it.expiryDate ? `<span class="srow-exp tnum ${mark.cls}">${mark.warning ? '<span class="expiry-warning" aria-hidden="true">!</span>' : ""}${esc(mark.text)}</span>` : ""}
+        ${it.expiryDate ? `<span class="srow-exp tnum ${mark.cls}">${esc(opts.pantry && mark.text ? mark.text + " " + String(it.expiryDate).slice(0, 4) : mark.text)}</span>` : ""}
       </button>
     </li>`;
 }
@@ -746,99 +752,97 @@ function bindStockRows(root) {
   });
 }
 
+function nutritionNumber(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  return Number(value).toLocaleString("da-DK", { maximumFractionDigits: 1 });
+}
+
 function stockResultsHtml() {
-  const view = getFoodStock(ui.state.inventory, ui.foodGroup, ui.stockQuery);
-  if (!view.items.length) {
-    const emptyText = ui.stockQuery.trim()
-      ? `Ingen varer matcher "${esc(ui.stockQuery.trim())}".`
-      : "Ingen mad eller drikke på lager.";
-    return `<section class="glass stock-list stock-empty"><p class="empty">${emptyText}</p></section>`;
+  const view = getGroupedFoodStock(ui.state.inventory);
+  return view.groups.map((g) => `
+    <section class="pantry-group" data-pantry-group="${esc(g.id)}" aria-label="${esc(g.name)}">
+      <h2><span>${esc(g.name)}</span><span class="tnum">${esc(countLabel(g.items.length))}</span></h2>
+      <ul class="slist">${g.items.map((it) => stockRow(it, { pantry: true })).join("")}</ul>
+    </section>`).join("");
+}
+
+function openNutritionDetails(kind) {
+  const { settings, inventory } = ui.state;
+  const days = Number(settings.targetDays) === 7 ? 7 : 3;
+  const totals = computeStockTotals(inventory, settings, days);
+  const persons = Math.max(1, Number(settings.persons) || 1);
+  const people = persons === 1 ? "1 person" : nutritionNumber(persons) + " personer";
+  if (kind === "vand") {
+    const waterDays = totals.waterLiters / (persons * 3);
+    openModal("Vand", `
+      <div class="nutrition-detail">
+        <p class="nutrition-detail-main"><strong class="tnum">${esc(nutritionNumber(totals.waterLiters))}</strong> liter i alt</p>
+        <p>Mål: ${esc(nutritionNumber(totals.waterTargetL))} liter til ${esc(days)} døgn for ${esc(people)}.</p>
+        <p>Rækker til cirka ${esc(nutritionNumber(waterDays))} døgn.</p>
+        <p class="nutrition-note">Udløbne varer tæller ikke med.</p>
+      </div>`);
+    return;
   }
-  return `<section class="glass stock-list" aria-label="Mad og drikke efter udløbsdato">
-    <ul class="slist">${view.items.map((it) => stockRow(it)).join("")}</ul>
-  </section>`;
+  const n = computeNutritionTotals(inventory, settings, days);
+  const val = (key) => n[key] === null ? "—" : nutritionNumber(n[key]) + " g";
+  openModal("Mad", `
+    <div class="nutrition-detail">
+      <p class="nutrition-detail-main"><strong class="tnum">${esc(nutritionNumber(n.foodDays))}</strong> døgn</p>
+      <p>For ${esc(people)}. Målet er ${esc(days)} døgn.</p>
+      <dl class="nutrition-totals tnum">
+        <div><dt>Energi</dt><dd>${esc(nutritionNumber(n.kcal))} kcal${n.estimated ? ' <small>skøn</small>' : ""}</dd></div>
+        <div><dt>Protein</dt><dd>${esc(val("proteinPerUnit"))}</dd></div>
+        <div><dt>Fedt</dt><dd>${esc(val("fatPerUnit"))}</dd></div>
+        <div><dt>Kulhydrat</dt><dd>${esc(val("carbsPerUnit"))}</dd></div>
+      </dl>
+      ${n.partial ? '<p class="nutrition-note">Nogle varer mangler oplysninger om protein, fedt eller kulhydrat. Summerne omfatter kun kendte værdier.</p>' : ""}
+      <p class="nutrition-note">Udløbne varer tæller ikke med.</p>
+    </div>`);
 }
 
 function renderForraad() {
   scheduleNav();
-  const { settings, inventory, manualChecks, shoppingExtra, shoppingChecked } = ui.state;
-  const view = getFoodStock(inventory, ui.foodGroup, ui.stockQuery);
-  ui.foodGroup = view.active;
-  const shopList = buildShoppingList(inventory, manualChecks, shoppingExtra, settings, settings.targetDays);
-  const uncheckedCount = shopList.filter((item) => !((shoppingChecked && shoppingChecked[item.id]) || item.checked)).length;
+  const { settings, inventory } = ui.state;
+  ui.foodGroup = "alle";
+  ui.stockQuery = "";
+  ui.searchOpen = false;
+  const view = getGroupedFoodStock(inventory);
+  const days = Number(settings.targetDays) === 7 ? 7 : 3;
+  const totals = computeStockTotals(inventory, settings, days);
+  const scan = '<button type="button" class="btn-w scan-big pantry-scan" id="btn-scan-vare">Scan vare</button>';
 
   mainEl.innerHTML = `
-    <div class="stock">
+    <div class="stock pantry">
       <header class="page-head">
         <h1 class="page-title">Forråd</h1>
-        <button type="button" class="txt-btn search-toggle" id="btn-search-toggle" aria-expanded="${ui.searchOpen}" aria-controls="stock-search-wrap">${ui.searchOpen ? "Annuller" : "Søg"}</button>
+        <button type="button" class="txt-btn pantry-shop" id="btn-open-indkoeb">Indkøbsliste</button>
       </header>
-
-      <div id="stock-search-wrap" class="stock-search" ${ui.searchOpen ? "" : "hidden"}>
-        <input type="search" id="stock-search" class="input" placeholder="Søg i forråd" aria-label="Søg efter vare, kategori eller placering" autocomplete="off" enterkeyhint="search" value="${esc(ui.stockQuery)}">
-      </div>
-
-      <section class="glass stock-top" aria-label="Scan og indkøb">
-        <button type="button" class="btn-w scan-big" id="btn-scan-vare">Scan vare</button>
-        <button type="button" class="crow" id="btn-open-indkoeb">
-          <span class="k">Indkøbsliste (${uncheckedCount})</span>
-          <span class="v">Se liste</span>
-        </button>
-      </section>
-
-      ${view.filters.length ? `
-      <div class="chips" role="group" aria-label="Filtrér efter produkttype">
-        ${view.filters.map((f) => `
-          <button type="button" class="chip ${ui.foodGroup === f.id ? "on" : ""}" data-food-group="${f.id}" aria-pressed="${ui.foodGroup === f.id}">${esc(f.name)}</button>`).join("")}
-      </div>` : ""}
-
-      <div id="stock-results">${stockResultsHtml()}</div>
-      <p class="sr-only" id="stock-live" role="status" aria-live="polite"></p>
+      ${view.total ? `
+        <section class="glass pantry-status" aria-label="Mad og vand i alt">
+          <button type="button" data-nutrition-detail="mad" aria-label="Mad ${esc(nutritionNumber(totals.foodDays))} af ${esc(days)} døgn. Se næring">
+            <span class="pantry-label">Mad</span>
+            <span class="pantry-value"><strong class="tnum">${esc(nutritionNumber(totals.foodDays))}</strong><span>af ${esc(days)} døgn</span></span>
+          </button>
+          <button type="button" data-nutrition-detail="vand" aria-label="Vand ${esc(nutritionNumber(totals.waterLiters))} af ${esc(nutritionNumber(totals.waterTargetL))} L. Se vand">
+            <span class="pantry-label">Vand</span>
+            <span class="pantry-value"><strong class="tnum">${esc(nutritionNumber(totals.waterLiters))}</strong><span>af ${esc(nutritionNumber(totals.waterTargetL))} L</span></span>
+          </button>
+        </section>
+        ${scan}
+        <div id="stock-results">${stockResultsHtml()}</div>`
+      : `
+        <div id="stock-results"><p class="pantry-empty">Ingen mad eller drikke på lager.</p></div>
+        ${scan}`}
     </div>`;
 
-  const results = document.getElementById("stock-results");
   bindStockRows(mainEl);
-
-  const updateResults = () => {
-    results.innerHTML = stockResultsHtml();
-    bindStockRows(results);
-    const n = getFoodStock(ui.state.inventory, ui.foodGroup, ui.stockQuery).items.length;
-    document.getElementById("stock-live").textContent = countLabel(n);
-  };
-  document.getElementById("btn-search-toggle").addEventListener("click", () => {
-    ui.searchOpen = !ui.searchOpen;
-    const wrap = document.getElementById("stock-search-wrap");
-    const btn = document.getElementById("btn-search-toggle");
-    wrap.hidden = !ui.searchOpen;
-    btn.setAttribute("aria-expanded", String(ui.searchOpen));
-    btn.textContent = ui.searchOpen ? "Annuller" : "Søg";
-    if (ui.searchOpen) document.getElementById("stock-search").focus();
-    else {
-      ui.stockQuery = "";
-      document.getElementById("stock-search").value = "";
-      updateResults();
-    }
-  });
-  document.getElementById("stock-search").addEventListener("input", (e) => {
-    ui.stockQuery = e.target.value;
-    updateResults();
-  });
-  mainEl.querySelectorAll("[data-food-group]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      ui.foodGroup = btn.dataset.foodGroup;
-      ui.highlightId = "";
-      mainEl.querySelectorAll("[data-food-group]").forEach((b) => {
-        const on = b === btn;
-        b.classList.toggle("on", on);
-        b.setAttribute("aria-pressed", String(on));
-      });
-      updateResults();
-    });
-  });
-
   document.getElementById("btn-scan-vare").addEventListener("click", openScannerModal);
   document.getElementById("btn-open-indkoeb").addEventListener("click", openShoppingModal);
+  mainEl.querySelectorAll("[data-nutrition-detail]").forEach((btn) => {
+    btn.addEventListener("click", () => openNutritionDetails(btn.dataset.nutritionDetail));
+  });
 }
+
 
 function equipmentRows() {
   const { settings, inventory, manualChecks } = ui.state;
@@ -1627,6 +1631,9 @@ async function fillFromLookup(barcode, body, token) {
       }
     }
     if (found.packageMl) body.dataset.packageMl = String(found.packageMl);
+    body.dataset.lookupMacros = JSON.stringify(storedMacros(found));
+    body.dataset.lookupMacroAmount = String(found.amount ?? "");
+    body.dataset.lookupMacroUnit = String(found.unit || "");
     body.dispatchEvent(new Event("nutritionchange"));
     setStatus(found.name ? `${sourceLabel}: ${found.name}` : `${sourceLabel}. Skriv selv navnet.`);
     if (found.imageUrl && !body.dataset.photo) {
@@ -1646,7 +1653,7 @@ async function fillFromLookup(barcode, body, token) {
   let cached = null;
   try { cached = await getBarcodeEntry(barcode); } catch (_) {}
   const local = knownBarcodeProduct(barcode);
-  if (cached && (hasKcal(cached) || !navigator.onLine || classifyStockItem(cached).section === "udstyr")) {
+  if (cached && ((hasKcal(cached) && cached.macrosVersion === 1) || !navigator.onLine || classifyStockItem(cached).section === "udstyr")) {
     applyFound(cached, "Kendte varer");
     return;
   }
@@ -1675,6 +1682,8 @@ async function fillFromLookup(barcode, body, token) {
         unit: found.unit,
         kcalPerUnit: hasKcal(found) ? found.kcalPerUnit : (local ? local.kcalPerUnit : null),
         kcalSource: hasKcal(found) ? "OFF" : (local ? local.kcalSource : null),
+        ...storedMacros(found),
+        macrosVersion: 1,
         packageMl: found.packageMl || null,
         cachedAt: new Date().toISOString(),
       });
@@ -1726,6 +1735,38 @@ function formNutritionItem(body, initial) {
   return item;
 }
 
+function updateMacroForm(body, initial, item) {
+  const count = Math.max(1, Number(item.count) || 1);
+  let lookup = null;
+  try { if (body.dataset.lookupMacros) lookup = JSON.parse(body.dataset.lookupMacros); } catch (_) {}
+  for (const m of MACROS) {
+    const input = body.querySelector('[data-macro="' + m.key + '"]');
+    if (!input) continue;
+    if (!input.dataset.touched) {
+      let value = null;
+      let factor = 1;
+      if (lookup) {
+        value = nutrientNumber(lookup[m.key]);
+        const old = Number(body.dataset.lookupMacroAmount);
+        if (old > 0 && body.dataset.lookupMacroUnit === item.unit && item.amount !== old && ["g", "kg", "L", "ml"].includes(item.unit)) factor = item.amount / old;
+      } else if (initial.id) {
+        value = nutrientNumber(initial[m.key]);
+        if (initial.amount > 0 && initial.unit === item.unit && item.amount !== initial.amount && ["g", "kg", "L", "ml"].includes(item.unit)) factor = item.amount / initial.amount;
+      }
+      input.value = value === null ? "" : String(Number((value * factor).toFixed(1)));
+    }
+  }
+  const k = body.querySelector("#f-kcal");
+  const kcal = nutrientNumber(k.value);
+  body.querySelector("#f-kcal-total").textContent = kcal === null ? "—" : nutritionNumber(kcal * count);
+  for (const m of MACROS) {
+    const input = body.querySelector('[data-macro="' + m.key + '"]');
+    const value = nutrientNumber(input.value);
+    body.querySelector('[data-macro-total="' + m.key + '"]').textContent = value === null ? "—" : nutritionNumber(value * count);
+  }
+  body.querySelector("#f-nutrition-count").textContent = "I alt (" + nutritionNumber(count) + " stk.)";
+}
+
 function updateNutritionForm(body, initial) {
   const wrap = body.querySelector("#f-kcal-wrap");
   if (!wrap) return;
@@ -1771,7 +1812,9 @@ function updateNutritionForm(body, initial) {
   sourceEl.textContent = source === "OFF" ? "Open Food Facts" : source === "manuel" ? "Indtastet selv" : "Skøn";
   const raw = input.value.trim();
   const kcal = raw === "" ? estimateItemKcal(item) : Math.max(0, Number(raw) || 0);
+  sourceEl.textContent = source === "OFF" ? "Open Food Facts" : source === "manuel" ? "Indtastet selv" : "skøn";
   summary.textContent = nutritionSummary({ ...item, kcalPerUnit: kcal });
+  updateMacroForm(body, initial, item);
 }
 
 function syncGroupVisibility(body) {
@@ -1861,8 +1904,14 @@ function openItemModal(initial = {}) {
         </div>
       </div>
       <div class="field nutrition-field" id="f-kcal-wrap" ${section === "udstyr" ? "hidden" : ""}>
-        <label for="f-kcal">kcal pr. stk. <span class="kcal-source" id="f-kcal-source"></span></label>
-        <input type="number" id="f-kcal" class="input tnum" min="0" step="any" inputmode="decimal">
+        <div class="nutrition-heading"><span>Næring</span><span class="kcal-source" id="f-kcal-source"></span></div>
+        <table class="nutrition-table tnum">
+          <thead><tr><td></td><th scope="col">Pr. stk.</th><th scope="col" id="f-nutrition-count">I alt</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><label for="f-kcal">kcal</label></th><td><input type="number" id="f-kcal" class="input tnum" min="0" step="any" inputmode="decimal" placeholder="—"></td><td id="f-kcal-total"></td></tr>
+            ${MACROS.map((m) => `<tr><th scope="row"><label for="f-${m.key}">${esc(m.label)} (g)</label></th><td><input type="number" id="f-${m.key}" data-macro="${m.key}" class="input tnum" min="0" step="any" inputmode="decimal" placeholder="—"></td><td data-macro-total="${m.key}"></td></tr>`).join("")}
+          </tbody>
+        </table>
         <p class="g-sub" id="f-kcal-summary" aria-live="polite"></p>
       </div>
       <details class="links-more">
@@ -1909,6 +1958,12 @@ function openItemModal(initial = {}) {
         kcalInput.dataset.source = "manuel";
       }
       updateNutritionForm(body, initial);
+    });
+    body.querySelectorAll("[data-macro]").forEach((input) => {
+      input.addEventListener("input", () => {
+        input.dataset.touched = "1";
+        updateNutritionForm(body, initial);
+      });
     });
     const nutritionChanged = (e) => {
       const id = e.target?.id || "";
@@ -1967,6 +2022,23 @@ function openItemModal(initial = {}) {
         body.querySelector("#f-kcal").focus();
         return;
       }
+      if (body.querySelector("#f-section").value !== "udstyr") {
+        for (const input of body.querySelectorAll("[data-macro]")) {
+          const raw = input.value.trim();
+          if (input.validity.badInput || (raw !== "" && nutrientNumber(raw) === null)) {
+            err.hidden = false;
+            err.textContent = "Skriv næringsværdier som tal på 0 eller mere.";
+            input.focus();
+            return;
+          }
+        }
+      }
+      if (body.querySelector("#f-section").value !== "udstyr" && body.querySelector("#f-kcal").validity.badInput) {
+        err.hidden = false;
+        err.textContent = "Skriv kcal som et tal på 0 eller mere.";
+        body.querySelector("#f-kcal").focus();
+        return;
+      }
       const nutrition = formNutritionItem(body, initial);
       const stockSection = body.querySelector("#f-section").value;
       let category = nutrition.category;
@@ -2000,6 +2072,10 @@ function openItemModal(initial = {}) {
         updatedAt: new Date().toISOString(),
       };
       delete item.fromScan;
+      for (const m of MACROS) {
+        if (stockSection === "udstyr") delete item[m.key];
+        else item[m.key] = nutrientNumber(body.querySelector('[data-macro="' + m.key + '"]').value);
+      }
       if (stockSection === "udstyr") {
         delete item.kcalPerUnit;
         delete item.kcalSource;
@@ -2034,6 +2110,8 @@ function openItemModal(initial = {}) {
           photo: item.photo,
           kcalPerUnit: stockSection === "udstyr" ? null : item.kcalPerUnit,
           kcalSource: stockSection === "udstyr" ? null : item.kcalSource,
+          ...storedMacros(item),
+          macrosVersion: 1,
           packageMl: item.packageMl || null,
         });
       }

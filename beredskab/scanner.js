@@ -1,4 +1,4 @@
-import { kcalFromOFF, parseProductQuantity } from "./logic.js";
+import { kcalFromOFF, macrosFromOFF, parseProductQuantity } from "./logic.js";
 // Stregkodescanner (native BarcodeDetector med fallback til lokal vendor/html5-qrcode.min.js)
 // + Open Food Facts opslag + billedskalering til lokal lagring.
 
@@ -118,6 +118,8 @@ export async function lookupOpenFoodFacts(barcode, timeoutMs = LOOKUP_TIMEOUT_MS
       photo: null,
       kcalPerUnit,
       kcalSource: kcalPerUnit !== null ? 'OFF' : null,
+      ...macrosFromOFF(p),
+      macrosVersion: 1,
       packageMl: pack && pack.liquid ? pack.base : null,
       imageUrl: p.image_front_small_url || "",
       categoriesTags,

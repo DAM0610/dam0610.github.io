@@ -947,3 +947,92 @@ export function renderPlanDetail(step, radio = "") {
   const list = items.length ? '<ul class="step-list">' + items.map((it) => "<li>" + inline(it) + "</li>").join("") + "</ul>" : "";
   return paragraph + list;
 }
+
+// ============================================================
+// v12: grupperet forråd og makronæringsstoffer pr. stk.
+// ============================================================
+export const MACROS = [
+  { key: "proteinPerUnit", off: "proteins", label: "Protein" },
+  { key: "fatPerUnit", off: "fat", label: "Fedt" },
+  { key: "carbsPerUnit", off: "carbohydrates", label: "Kulhydrat" },
+];
+
+export function nutrientNumber(value) {
+  if (typeof value === "boolean") return null;
+  return numeric(value);
+}
+
+export function macrosFromOFF(p) {
+  const n = p?.nutriments || {};
+  const pack = parseProductQuantity(p);
+  const servingQty = numeric(p?.serving_quantity);
+  const out = {};
+  for (const m of MACROS) {
+    const per100 = nutrientNumber(n[m.off + "_100g"]);
+    const serving = nutrientNumber(n[m.off + "_serving"]);
+    let value = null;
+    if (pack && per100 !== null) value = per100 * pack.base / 100;
+    else if (pack && serving !== null && servingQty > 0) value = serving * pack.base / servingQty;
+    out[m.key] = value === null ? null : Number(value.toFixed(1));
+  }
+  return out;
+}
+
+export function storedMacros(item) {
+  const out = {};
+  for (const m of MACROS) out[m.key] = nutrientNumber(item?.[m.key]);
+  return out;
+}
+
+export function getGroupedFoodStock(inventory) {
+  const all = getFoodStock(inventory, "alle", "");
+  const order = ["drikke", "konserves", "toervarer", "friskt", "snacks", "andet"];
+  return {
+    total: all.total,
+    groups: order.map((id) => ({
+      id,
+      name: PRODUCT_FILTERS.find((f) => f.id === id).name,
+      items: sortByExpiry(all.items.filter((it) => productFilterId(it) === id)),
+    })).filter((g) => g.items.length > 0),
+  };
+}
+
+export function computeNutritionTotals(inventory, settings, days, nowDate = new Date()) {
+  const totals = computeStockTotals(inventory, settings, days, nowDate);
+  const persons = Math.max(1, Number(settings?.persons) || 1);
+  const sum = { proteinPerUnit: 0, fatPerUnit: 0, carbsPerUnit: 0 };
+  const known = { proteinPerUnit: 0, fatPerUnit: 0, carbsPerUnit: 0 };
+  const missing = { proteinPerUnit: 0, fatPerUnit: 0, carbsPerUnit: 0 };
+  let estimated = false;
+  for (const it of inventory || []) {
+    const count = Math.max(0, Number(it.count) || 0);
+    if (count <= 0 || classifyStockItem(it).section === "udstyr" || isDrinkingWater(it)) continue;
+    const exp = daysUntilExpiry(it.expiryDate, nowDate);
+    if (exp !== null && exp < 0) continue;
+    if (it.kcalSource === "skøn" || !hasKcal(it)) {
+      if (itemKcal(it) > 0) estimated = true;
+    }
+    for (const m of MACROS) {
+      const v = nutrientNumber(it[m.key]);
+      if (v === null) {
+        // Sukkerfri sodavand uden kalorier bidrager ikke med næring.
+        if (!(classifyStockItem(it).section === "drikke" && hasKcal(it) && itemKcal(it) === 0)) missing[m.key]++;
+      } else {
+        sum[m.key] += v * count;
+        known[m.key]++;
+      }
+    }
+  }
+  const result = {
+    kcal: totals.foodKcal + Math.round(Math.max(0, totals.foodDays - totals.foodKcal / (persons * ESTIMATES.kcalPerPersonPerDay)) * persons * ESTIMATES.kcalPerPersonPerDay),
+    foodDays: totals.foodDays,
+    persons,
+    estimated,
+    partial: MACROS.some((m) => missing[m.key] > 0),
+  };
+  for (const m of MACROS) {
+    result[m.key] = known[m.key] > 0 ? Number(sum[m.key].toFixed(1))
+      : (missing[m.key] === 0 && totals.foodDays === 0 ? 0 : null);
+  }
+  return result;
+}
